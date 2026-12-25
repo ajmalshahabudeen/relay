@@ -93,7 +93,7 @@ export default function CallScreen() {
               : activeCall.state}
         </Text>
         <Text style={styles.note}>
-          Signaling active via WebSocket. Live WebRTC media/TURN requires a native dev build (see todo-file.md).
+          Connected to your server. Live voice and video audio will be enabled in the full app build.
         </Text>
       </View>
 

@@ -131,7 +131,7 @@ export default function CallsScreen() {
         <View style={[styles.emptyCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
           <Text style={[styles.cardTitle, { color: palette.text }]}>No call history</Text>
           <Text style={[styles.cardSub, { color: palette.textSecondary, textAlign: 'center' }]}>
-            Start a voice or video call over your Relay WebSocket signaling link.
+            Start a private voice or video call with anyone on your network.
           </Text>
         </View>
       ) : (

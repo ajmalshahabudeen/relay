@@ -68,13 +68,16 @@ export function GlassSurface({
     );
   }
 
+  const resolvedBlurTarget = blurTarget ?? undefined;
+  const androidUseBlur = Platform.OS === 'android' && Boolean(resolvedBlurTarget);
+
   return (
     <View style={[styles.container, { borderRadius }, borderStyle, style]}>
       <BlurView
         tint={palette.glassTint}
         intensity={intensity}
-        blurMethod={Platform.OS === 'android' ? 'dimezisBlurViewSdk31Plus' : undefined}
-        blurTarget={Platform.OS === 'android' && blurTarget ? blurTarget : undefined}
+        blurMethod={androidUseBlur ? 'dimezisBlurViewSdk31Plus' : undefined}
+        blurTarget={androidUseBlur ? resolvedBlurTarget : undefined}
         style={StyleSheet.absoluteFill}
       />
       <View

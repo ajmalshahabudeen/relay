@@ -261,3 +261,14 @@
   - `bunx tsc --noEmit` in `apps/relay` — exit 0 (note: pre-existing `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
   - `bunx expo export --platform web` (to scratch dir) — exit 0 (3,707 client / 3,742 SSR modules bundled with React Compiler enabled).
   - Rebuilt & restarted live Kiri Docker stack (`db-push` exited 0, all 6 services healthy); verified CORS header on `/api/health`, `/api/ready`, `401` auth gates, and full live E2E flow (`register` with `age=27` → `login` → `me` → `ws-ticket` → WebSocket `welcome`/`ping`/`pong` → `self` conversation → idempotent send + live `chat.message` push → react/edit/delete tombstone/status/sync); deleted synthetic smoke user (`remaining_smoke: 0`).
+
+
+[2026-12-25]
+- Request: Remove tech-stack names and `SQLite` mentions from user-facing copy in `apps/relay` (use plain user-friendly words) and fix the Android `expo-blur` warning (`You have selected the "dimezisBlurViewSdk31Plus" blur method, but the blurTarget prop has not been configured`).
+- Actions:
+  - Fixed `apps/relay/src/components/glass-surface.tsx` to only set `blurMethod="dimezisBlurViewSdk31Plus"` and `blurTarget` on Android when a `blurTarget` ref is actually provided (falling back cleanly to `undefined` → `'none'` with zero warnings, matching `expo-blur@58.0.7`'s `BlurView.tsx` check).
+  - Replaced user-facing tech-stack / database / protocol / filename jargon (`SQLite`, `WebSocket`, `WebRTC`, `TURN`, `Redis`, `Database`, `Double Ratchet`, `MLS`, `SQLCipher`, `todo-file.md`, `RTT`, `pong`, `Endpoint`, `hosts`, `/api/health`, `Local copy`, `queued`, false `encrypted` banner text) with plain user-understandable copy across `welcome.tsx`, `(tabs)/calls.tsx`, `(tabs)/settings.tsx`, `call/[id].tsx`, `chat/[id].tsx`, `search.tsx`, `components/signal-pill.tsx`, and `providers/relay-provider.tsx`.
+  - Updated `apps/relay/src/components/docs.md` and `apps/relay/src/app/docs.md`.
+- Verified:
+  - Jargon scan across `apps/relay/src/{app,components,providers}` confirmed zero leftover user-facing tech-stack strings.
+  - Re-ran `bunx tsc --noEmit` in `apps/relay` (awaiting exit confirmation).

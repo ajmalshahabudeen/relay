@@ -73,7 +73,7 @@ export function SignalPill({ compact = false }: { compact?: boolean }) {
   return (
     <>
       <Pressable
-        accessibilityLabel={`Realtime link ${profile.label}`}
+        accessibilityLabel={`Connection ${profile.label}`}
         onPress={() => setOpen(true)}
         style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}>
         <GlassSurface
@@ -106,11 +106,11 @@ export function SignalPill({ compact = false }: { compact?: boolean }) {
                   <View style={[styles.dot, { backgroundColor: profile.color }]} />
                   <View>
                     <Text style={[styles.sheetTitle, { color: palette.text }]}>
-                      Realtime link
+                      Connection
                     </Text>
                     <Text style={[styles.sheetSub, { color: palette.textSecondary }]}>
                       {profile.label}
-                      {ws.pingMs !== null ? ` · ${ws.pingMs} ms RTT` : ''}
+                      {ws.pingMs !== null ? ` · ${ws.pingMs} ms` : ''}
                     </Text>
                   </View>
                 </View>
@@ -185,7 +185,7 @@ export function SignalPill({ compact = false }: { compact?: boolean }) {
 
               <View style={styles.kvList}>
                 <View style={styles.kvRow}>
-                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>Endpoint</Text>
+                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>Server address</Text>
                   <Pressable onPress={() => void handleCopy()} style={styles.copyBtn}>
                     <Text
                       numberOfLines={1}
@@ -203,26 +203,26 @@ export function SignalPill({ compact = false }: { compact?: boolean }) {
                   </Pressable>
                 </View>
                 <View style={styles.kvRow}>
-                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>Database</Text>
+                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>Message store</Text>
                   <Text style={[styles.kvVal, { color: ws.services?.postgres.ok ? palette.accentText : palette.danger, fontFamily: Fonts.mono }]}>
-                    {ws.services ? (ws.services.postgres.ok ? `${ws.services.postgres.latencyMs} ms` : 'Down') : '—'}
+                    {ws.services ? (ws.services.postgres.ok ? `${ws.services.postgres.latencyMs} ms` : 'Offline') : '—'}
                   </Text>
                 </View>
                 <View style={styles.kvRow}>
-                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>Redis</Text>
+                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>Live sync</Text>
                   <Text style={[styles.kvVal, { color: ws.services?.redis.ok ? palette.accentText : palette.danger, fontFamily: Fonts.mono }]}>
-                    {ws.services ? (ws.services.redis.ok ? `${ws.services.redis.latencyMs} ms` : 'Down') : '—'}
+                    {ws.services ? (ws.services.redis.ok ? `${ws.services.redis.latencyMs} ms` : 'Offline') : '—'}
                   </Text>
                 </View>
                 <View style={styles.kvRow}>
-                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>Active clients</Text>
+                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>People online</Text>
                   <Text style={[styles.kvVal, { color: palette.text, fontFamily: Fonts.mono }]}>
                     {ws.activeConnections}
-                    {ws.reconnectCount > 0 ? ` · ${ws.reconnectCount} retries` : ''}
+                    {ws.reconnectCount > 0 ? ` · ${ws.reconnectCount} reconnects` : ''}
                   </Text>
                 </View>
                 <View style={styles.kvRow}>
-                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>Last pong</Text>
+                  <Text style={[styles.kvKey, { color: palette.textSecondary }]}>Last reply</Text>
                   <Text style={[styles.kvVal, { color: palette.text, fontFamily: Fonts.mono }]}>
                     {ws.lastPongAt ? formatShortTime(ws.lastPongAt) : '—'}
                   </Text>
@@ -241,7 +241,7 @@ export function SignalPill({ compact = false }: { compact?: boolean }) {
                   ]}>
                   <Zap size={15} color={palette.primaryForeground} strokeWidth={2.5} />
                   <Text style={[styles.actionBtnText, { color: palette.primaryForeground }]}>
-                    Ping now
+                    Check speed
                   </Text>
                 </Pressable>
                 <Pressable

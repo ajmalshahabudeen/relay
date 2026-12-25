@@ -633,7 +633,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       if (disposed) return;
 
       if (!ticketRes.ok || !ticketRes.data.ticket) {
-        setWsError(ticketRes.ok ? 'Missing WebSocket ticket.' : ticketRes.error);
+        setWsError(ticketRes.ok ? 'Could not verify your live connection.' : ticketRes.error);
         scheduleReconnect();
         return;
       }
@@ -763,7 +763,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
               pushBanner({
                 title: 'New Relay message',
                 body: prefsRef.current.genericPreviewOnly
-                  ? 'Tap to open encrypted chat'
+                  ? 'Tap to open message'
                   : msg.body || `New ${msg.kind}`,
                 conversationId: msg.conversationId,
               });
@@ -847,7 +847,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
 
         ws.onerror = () => {
           if (disposed) return;
-          setWsError('Realtime link interrupted. Retrying…');
+          setWsError('Connection interrupted. Reconnecting…');
         };
 
         ws.onclose = () => {
@@ -859,7 +859,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
           scheduleReconnect();
         };
       } catch (err) {
-        setWsError(err instanceof Error ? err.message : 'Unable to open WebSocket.');
+        setWsError(err instanceof Error ? err.message : 'Could not connect for live updates.');
         scheduleReconnect();
       }
     };

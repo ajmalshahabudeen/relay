@@ -98,7 +98,7 @@ export default function SettingsScreen() {
     await relayDb.clearAllData();
     setStats(await relayDb.estimateStats());
     if (Platform.OS === 'web') return;
-    Alert.alert('Local cache cleared', 'Your local SQLite cache has been reset.');
+    Alert.alert('Storage cleared', 'Saved messages on this device have been cleared.');
   };
 
   const handleSignOut = async () => {
@@ -376,7 +376,7 @@ export default function SettingsScreen() {
           <View style={[styles.storageRow, { backgroundColor: palette.backgroundElement }]}>
             <Database size={16} color={palette.accentText} />
             <Text style={[styles.cardSub, { color: palette.textSecondary, flex: 1 }]}>
-              Local SQLite: {stats.conversations} chats · {stats.messages} msgs · {stats.outbox} queued
+              On this device: {stats.conversations} chats · {stats.messages} messages · {stats.outbox} waiting to send
             </Text>
             <Pressable onPress={() => void handleClearCache()} hitSlop={8}>
               <Trash2 size={16} color={palette.danger} />
@@ -384,7 +384,7 @@ export default function SettingsScreen() {
           </View>
         </View>
 
-        {/* Honest Encryption & Safety Notice */}
+        {/* Honest Privacy Notice */}
         <View
           style={[
             styles.noticeCard,
@@ -393,12 +393,11 @@ export default function SettingsScreen() {
           <ShieldAlert size={18} color={palette.warning} />
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[styles.cardTitle, { color: palette.text }]}>
-              Encryption status (preview build)
+              Privacy notice (preview)
             </Text>
             <Text style={[styles.cardSub, { color: palette.textSecondary, lineHeight: 18 }]}>
-              This build implements messaging UI, local SQLite, and scoped WebSocket sync. Reviewed
-              end-to-end encryption (Double Ratchet / MLS) and SQLCipher are queued in{' '}
-              <Text style={{ fontFamily: Fonts.mono }}>todo-file.md</Text>.
+              Messages stay on your own private server. Full end-to-end lock and locked device
+              storage are planned for a future update — avoid sharing sensitive secrets for now.
             </Text>
           </View>
         </View>

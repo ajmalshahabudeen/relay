@@ -280,7 +280,7 @@ export default function WelcomeScreen() {
     setManualTesting(false);
     if (!probe) {
       setScanError(
-        `Could not reach Relay at ${normalized}/api/health. Confirm the server is running on port ${DEFAULT_SERVER_PORT} and your device is on the same private network.`
+        `Could not reach Relay at ${normalized}. Confirm the server is running on port ${DEFAULT_SERVER_PORT} and your device is on the same private network.`
       );
       if (Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
@@ -604,7 +604,7 @@ export default function WelcomeScreen() {
                     </View>
                     <View style={styles.scanRow}>
                       <Text style={[styles.scanHint, { color: palette.textMuted, fontFamily: Fonts.mono }]}>
-                        {scanProgress?.scanned ?? 0}/{scanProgress?.total ?? 0} hosts · port {DEFAULT_SERVER_PORT}
+                        {scanProgress?.scanned ?? 0}/{scanProgress?.total ?? 0} devices · port {DEFAULT_SERVER_PORT}
                       </Text>
                       <Pressable
                         onPress={() => {
@@ -784,8 +784,8 @@ export default function WelcomeScreen() {
                     Private chat.{'\n'}Your network.
                   </Text>
                   <Text style={[styles.choiceSub, { color: palette.textSecondary }]}>
-                    Fast, self-hosted messaging with real-time WebSockets, offline SQLite sync,
-                    groups, voice notes, and calls.
+                    Fast, private messaging on your own network with instant delivery, offline
+                    access, groups, voice notes, and calls.
                   </Text>
                 </View>
 
@@ -1158,7 +1158,7 @@ export default function WelcomeScreen() {
                   You&apos;re in, {welcomeName}
                 </Text>
                 <Text style={[styles.heroSub, { color: palette.textSecondary }]}>
-                  Connecting live WebSocket &amp; syncing local database…
+                  Connecting to your server &amp; syncing your chats…
                 </Text>
                 <Loader2 size={18} color={palette.accentText} />
               </Animated.View>

@@ -93,7 +93,7 @@ export default function SearchScreen() {
         ListEmptyComponent={
           <View style={styles.empty}>
             <Text style={{ color: palette.textSecondary, fontSize: 13 }}>
-              {starredOnly ? 'No starred messages yet.' : 'No matching messages in local SQLite.'}
+              {starredOnly ? 'No starred messages yet.' : 'No matching messages found on this device.'}
             </Text>
           </View>
         }

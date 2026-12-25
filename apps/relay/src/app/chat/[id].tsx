@@ -654,7 +654,7 @@ export default function ChatScreen() {
                     {attachment.fileName}
                   </Text>
                   <Text style={[styles.metaLabel, { color: palette.textMuted }]}>
-                    {formatBytes(attachment.sizeBytes)} · Local copy
+                    {formatBytes(attachment.sizeBytes)} · Saved on device
                   </Text>
                 </View>
               </View>
