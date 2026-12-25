@@ -4,6 +4,7 @@ Authenticated REST endpoints consumed by the `apps/relay` private messenger clie
 
 ## Routes
 
+- `check-availability/route.ts` — `GET` registration availability check (`?username=...` / `?email=...`) returning boolean `{ usernameAvailable, emailAvailable }` flags only (no account details exposed). Created on 2026-12-25.
 - `ws-ticket/route.ts` — `GET` single-use FastAPI WebSocket ticket + dynamic `wsPort` for any active client user.
 - `me/route.ts` — `GET` / `PATCH` own profile (`name`, `age`, `bio`, `image`) and privacy preferences (`privacyLastSeen`, `privacyReadReceipts`, `privacyTyping`).
 - `users/route.ts` — `GET` approved directory users with `isSelf` and `isBlocked` flags (no emails/secrets leaked).

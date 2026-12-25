@@ -48,6 +48,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GlassSurface } from '@/components/glass-surface';
 import { RelayLogoBadge, RelayWatermark } from '@/components/relay-logo';
 import { Brand, Fonts, Radii } from '@/constants/theme';
+import { relayFetch } from '@/lib/api-client';
 import { isValidUsername } from '@/lib/format';
 import {
   DEFAULT_SERVER_PORT,
@@ -177,6 +178,8 @@ export default function WelcomeScreen() {
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [welcomeName, setWelcomeName] = useState('');
+  const [usernameStatus, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
+  const [emailStatus, setEmailStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
 
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
@@ -350,12 +353,95 @@ export default function WelcomeScreen() {
     }
   };
 
+  const checkAvailabilityNow = useCallback(
+    async (kind: 'username' | 'email', rawValue: string): Promise<'available' | 'taken' | 'error'> => {
+      if (!serverUrl) return 'error';
+      const cleaned = rawValue.trim().replace(/^@/, '').toLowerCase();
+      const qs =
+        kind === 'username'
+          ? `username=${encodeURIComponent(cleaned)}`
+          : `email=${encodeURIComponent(cleaned)}`;
+      const res = await relayFetch<{ usernameAvailable?: boolean; emailAvailable?: boolean }>(
+        serverUrl,
+        `/api/client/check-availability?${qs}`,
+        { timeoutMs: 4500 }
+      );
+      if (!res.ok) return 'error';
+      const free =
+        kind === 'username' ? res.data.usernameAvailable : res.data.emailAvailable;
+      if (free === true) return 'available';
+      if (free === false) return 'taken';
+      return 'error';
+    },
+    [serverUrl]
+  );
+
+  // Live debounced username availability check while typing
+  useEffect(() => {
+    if (step !== 'register-username') return;
+    const clean = username.trim().replace(/^@/, '');
+    if (!isValidUsername(clean)) {
+      setUsernameStatus('idle');
+      return;
+    }
+    let cancelled = false;
+    setUsernameStatus('checking');
+    const timer = setTimeout(() => {
+      void checkAvailabilityNow('username', clean).then((status) => {
+        if (cancelled) return;
+        setUsernameStatus(status);
+      });
+    }, 380);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [checkAvailabilityNow, step, username]);
+
+  // Live debounced optional email availability check while typing
+  useEffect(() => {
+    if (step !== 'register-email') return;
+    const clean = email.trim();
+    if (!clean || !EMAIL_RE.test(clean)) {
+      setEmailStatus('idle');
+      return;
+    }
+    let cancelled = false;
+    setEmailStatus('checking');
+    const timer = setTimeout(() => {
+      void checkAvailabilityNow('email', clean).then((status) => {
+        if (cancelled) return;
+        setEmailStatus(status);
+      });
+    }, 380);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [checkAvailabilityNow, email, step]);
+
   const handleContinueField = async () => {
     setFieldError(null);
     if (step === 'register-username') {
       const clean = username.trim().replace(/^@/, '');
       if (!isValidUsername(clean)) {
         setFieldError('Use 3–32 letters, numbers, dots, underscores, or hyphens.');
+        return;
+      }
+      setSubmitting(true);
+      setUsernameStatus('checking');
+      const status = await checkAvailabilityNow('username', clean);
+      setSubmitting(false);
+      setUsernameStatus(status);
+      if (status === 'taken') {
+        setFieldError(`@${clean.toLowerCase()} is already taken. Try another username.`);
+        if (Platform.OS !== 'web') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+        }
+        return;
+      }
+      if (status === 'error') {
+        setFieldError('Could not check username right now. Check your connection.');
         return;
       }
       setUsername(clean);
@@ -380,10 +466,28 @@ export default function WelcomeScreen() {
       return;
     }
     if (step === 'register-email') {
-      const cleanEmail = email.trim();
-      if (cleanEmail.length > 0 && !EMAIL_RE.test(cleanEmail)) {
-        setFieldError('Enter a valid email address or tap Skip.');
-        return;
+      const cleanEmail = email.trim().toLowerCase();
+      if (cleanEmail.length > 0) {
+        if (!EMAIL_RE.test(cleanEmail)) {
+          setFieldError('Enter a valid email address or tap Skip.');
+          return;
+        }
+        setSubmitting(true);
+        setEmailStatus('checking');
+        const status = await checkAvailabilityNow('email', cleanEmail);
+        setSubmitting(false);
+        setEmailStatus(status);
+        if (status === 'taken') {
+          setFieldError('An account with this email already exists.');
+          if (Platform.OS !== 'web') {
+            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+          }
+          return;
+        }
+        if (status === 'error') {
+          setFieldError('Could not check email right now. Check your connection or skip.');
+          return;
+        }
       }
       setEmail(cleanEmail);
       navigateStep('register-password');
@@ -591,7 +695,7 @@ export default function WelcomeScreen() {
                 style={styles.centerStage}>
                 <View style={styles.radarStage}>
                   {scanning ? <RadarRings /> : null}
-                  <RelayLogoBadge size={82} pulse={scanning} />
+                  <RelayLogoBadge size={82} pulse={false} />
                 </View>
 
                 <Text style={[styles.heroTitle, { color: palette.text }]}>
@@ -811,7 +915,7 @@ export default function WelcomeScreen() {
                 exiting={exiting}
                 style={styles.choiceStage}>
                 <View style={styles.choiceHero}>
-                  <RelayLogoBadge size={92} pulse />
+                  <RelayLogoBadge size={92} pulse={false} />
                   <Text style={[styles.choiceTitle, { color: palette.text }]}>
                     Private chat.{'\n'}Your network.
                   </Text>
@@ -830,6 +934,8 @@ export default function WelcomeScreen() {
                       setEmail('');
                       setPassword('');
                       setConfirmPassword('');
+                      setUsernameStatus('idle');
+                      setEmailStatus('idle');
                       navigateStep('register-username');
                     }}
                     style={({ pressed }) => [
@@ -904,9 +1010,41 @@ export default function WelcomeScreen() {
                     ]}
                   />
                 </View>
-                <View style={[styles.inputRule, { backgroundColor: fieldError ? palette.danger : Brand.lime }]} />
+                <View
+                  style={[
+                    styles.inputRule,
+                    {
+                      backgroundColor:
+                        fieldError || usernameStatus === 'taken'
+                          ? palette.danger
+                          : Brand.lime,
+                    },
+                  ]}
+                />
                 {fieldError ? (
                   <Text style={[styles.errorText, { color: palette.danger }]}>{fieldError}</Text>
+                ) : usernameStatus === 'checking' ? (
+                  <View style={styles.matchRow}>
+                    <ActivityIndicator size="small" color={palette.accentText} />
+                    <Text style={[styles.helperText, { color: palette.textSecondary }]}>
+                      Checking availability…
+                    </Text>
+                  </View>
+                ) : usernameStatus === 'available' ? (
+                  <View style={styles.matchRow}>
+                    <CheckCircle2 size={15} color={palette.accentText} />
+                    <Text style={[styles.helperText, { color: palette.accentText }]}>
+                      @{username.trim().replace(/^@/, '').toLowerCase()} is available
+                    </Text>
+                  </View>
+                ) : usernameStatus === 'taken' ? (
+                  <Text style={[styles.errorText, { color: palette.danger }]}>
+                    @{username.trim().replace(/^@/, '').toLowerCase()} is already taken
+                  </Text>
+                ) : usernameStatus === 'error' ? (
+                  <Text style={[styles.helperText, { color: palette.warning }]}>
+                    Could not reach server to check availability
+                  </Text>
                 ) : (
                   <Text style={[styles.helperText, { color: palette.textMuted }]}>
                     3–32 characters · letters, numbers, dots, underscores, or hyphens
@@ -1008,9 +1146,39 @@ export default function WelcomeScreen() {
                     style={[styles.hugeInput, { color: palette.text, flex: 1, fontSize: 22 }]}
                   />
                 </View>
-                <View style={[styles.inputRule, { backgroundColor: fieldError ? palette.danger : Brand.lime }]} />
+                <View
+                  style={[
+                    styles.inputRule,
+                    {
+                      backgroundColor:
+                        fieldError || emailStatus === 'taken' ? palette.danger : Brand.lime,
+                    },
+                  ]}
+                />
                 {fieldError ? (
                   <Text style={[styles.errorText, { color: palette.danger }]}>{fieldError}</Text>
+                ) : emailStatus === 'checking' ? (
+                  <View style={styles.matchRow}>
+                    <ActivityIndicator size="small" color={palette.accentText} />
+                    <Text style={[styles.helperText, { color: palette.textSecondary }]}>
+                      Checking email…
+                    </Text>
+                  </View>
+                ) : emailStatus === 'available' ? (
+                  <View style={styles.matchRow}>
+                    <CheckCircle2 size={15} color={palette.accentText} />
+                    <Text style={[styles.helperText, { color: palette.accentText }]}>
+                      Email is available
+                    </Text>
+                  </View>
+                ) : emailStatus === 'taken' ? (
+                  <Text style={[styles.errorText, { color: palette.danger }]}>
+                    An account with this email already exists
+                  </Text>
+                ) : emailStatus === 'error' ? (
+                  <Text style={[styles.helperText, { color: palette.warning }]}>
+                    Could not reach server to check email
+                  </Text>
                 ) : (
                   <Text style={[styles.helperText, { color: palette.textMuted }]}>
                     Kept private on your server — never shown to other users
@@ -1246,6 +1414,7 @@ export default function WelcomeScreen() {
                 <Pressable
                   onPress={() => {
                     setEmail('');
+                    setEmailStatus('idle');
                     setFieldError(null);
                     navigateStep('register-password');
                   }}

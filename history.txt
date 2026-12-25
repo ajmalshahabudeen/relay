@@ -287,3 +287,16 @@
   - Updated `docs.md` in `src/components`, `src/providers`, and `src/app`.
 - Verified:
   - `bunx tsc --noEmit` in `apps/relay` — exit confirmation in progress.
+
+
+[2026-12-25]
+- Request: (1) Verify username and optional email availability in real time during registration before reaching final submit, and (2) remove the glowing animation behind the Relay logo on the Welcome screen.
+- Actions:
+  - Added `apps/relay-server/app/api/client/check-availability/route.ts` (`GET /api/client/check-availability?username=...&email=...` with private-LAN CORS preflight returning only `{ usernameAvailable, emailAvailable }` booleans without exposing account details).
+  - Updated `apps/relay/src/app/welcome.tsx` to run debounced live availability checks on `register-username` and optional `register-email` (showing checking spinner, lime available confirmation, or red taken error) plus synchronous check on Continue before advancing to the next step; set `pulse={false}` on both `<RelayLogoBadge>` instances (`scan` and `choice`) to remove the pulsing glow ring.
+  - Updated `apps/relay-server/app/api/client/docs.md` and `apps/relay/src/app/docs.md`.
+- Verified:
+  - `apps/relay` `bunx tsc --noEmit` — passed (exit 0).
+  - `bun run lint --filter=relay-server` — 2/2 passed (0 errors).
+  - `bun run build --filter=relay-server` & `bun --cwd apps/relay-server run typecheck` — passed (all 47 routes + Proxy).
+  - Rebuilding & restarting `relay-server-web` container to serve `/api/client/check-availability` live on port `38490`.
