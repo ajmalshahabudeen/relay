@@ -180,3 +180,26 @@
   - `bun --cwd apps/relay-server run typecheck` — passed (0 errors).
   - `bun run build --filter=relay-server` — passed (Next.js 16.5.3 Turbopack standalone).
 
+
+[2026-12-25]
+- Request: Implement `/dashboard` updates: (1) realtime WebSocket syncing Next.js, FastAPI, PostgreSQL, and Redis with live ping + signal bars popover next to the header user dropdown, (2) `/dashboard/users` page using shadcn React Aria Data Table supporting admin/user roles and username-only client accounts, and (3) `/dashboard/storage` page supporting unlimited S3-compatible, Cloudflare R2, Google Drive, and Telegram MTProto connections (inspired by `ajmalshahabudeen/telegram-mega`), plus guidance on API setup and rclone vs native drivers.
+- Actions:
+  - Database (`packages/db/prisma/schema.prisma`): Added `StorageProvider` model (`storageProvider`) supporting unlimited encrypted connections with `BigInt` byte counters, `publicMeta`, latency, and status; regenerated Prisma Client 7.10.1 and updated `packages/db/docs.md`.
+  - Dependencies: Installed `partysocket@1.3.0` and `@tanstack/react-table@9.3.8` in `apps/relay-server` via `bun add`; added `websockets`, `cryptography`, `boto3`, `google-auth[requests]`, and `telethon` to `apps/relay-server/backend/requirements.txt`.
+  - FastAPI backend (`apps/relay-server/backend/app`):
+    - Added `crypto.py` (Fernet credential encryption with `STORAGE_ENCRYPTION_KEY` and HKDF fallback plus masking helpers).
+    - Added `realtime.py` (`RealtimeHub` bridging PostgreSQL `LISTEN/NOTIFY` triggers on `"user"`, `"session"`, and `"storageProvider"`, Redis Pub/Sub `relay:realtime`, single-use Redis WS tickets, DB/Redis probes, and `telemetry.tick` broadcasts). Fixed PostgreSQL trigger naming format (`%I` with `'relay_notify_' || tbl`).
+    - Added `storage/{__init__.py,models.py,repository.py,providers.py}` with native S3 & Cloudflare R2 (`boto3` + optional Cloudflare R2 usage API), Google Drive (`google-auth` + REST v3), and Telegram MTProto (`telethon` `StringSession`, OTP/2FA login, dialog listing, and private channel creation with `[relay-storage:v1]` marker).
+    - Updated `config.py`, `broker.py`, `health_monitor.py` (publishing `health.update`), and `main.py` (`/ws`, `/internal/ws/ticket`, `/internal/events/publish`, `/internal/storage/**`).
+  - Next.js API & UI (`apps/relay-server`):
+    - Added `lib/{internal-api.ts,user-types.ts,storage-types.ts}`, `app/api/ws-ticket/route.ts`, `app/api/admin/users/{route.ts,[id]/route.ts}`, and `app/api/admin/storage/**` (all gated by DB-authoritative `getAdminSession()`).
+    - Added `components/dashboard/{realtime-provider.tsx,signal-indicator.tsx}` using `ReconnectingWebSocket` from `partysocket/ws` and `@workspace/ui/components/popover`; updated `dashboard-shell.tsx` with `Overview`, `Users`, and `Storage` nav links and header `<SignalIndicator />` next to the user dropdown.
+    - Created `/dashboard/users` (`app/dashboard/users/page.tsx`, `components/dashboard/users/{users-table-features.ts,users-view.tsx,create-user-dialog.tsx,user-details-dialog.tsx}`) using TanStack Table v9 + React Aria `<Table>` with live WS sync, smart search/filters for username-only client accounts, column visibility, row selection, sorting, pagination, and role/ban/delete safeguards.
+    - Created `/dashboard/storage` (`app/dashboard/storage/page.tsx`, `components/dashboard/storage/{storage-view.tsx,connect-storage-dialog.tsx,telegram-channel-dialog.tsx,bucket-objects-dialog.tsx}`) with unlimited connections, quota progress bars, S3/R2 object preview, Telegram OTP/2FA/channel-creation wizard, credential setup reference, and live `storage.changed` sync.
+  - Infrastructure & docs: Updated `compose.yaml` (forwarding `OPS_API_TOKEN`, `STORAGE_ENCRYPTION_KEY`, `BETTER_AUTH_SECRET`, `NEXT_PUBLIC_FASTAPI_PORT`, `NEXT_PUBLIC_WS_URL`, and `storageProvider` in `REQUIRED_DB_TABLES`), `.env.docker.example`, `run-relay-server.sh`, and `scripts/start-relay-server.ps1` (auto-generating `STORAGE_ENCRYPTION_KEY`), plus created/updated `docs.md` across all touched folders.
+- Verified:
+  - `py_compile` (13 Python files), PowerShell AST parse, and `bash -n` passed.
+  - `bun --cwd apps/relay-server run typecheck`, `bun run lint --filter=relay-server`, and `bun run build --filter=relay-server` all exited 0 (24 Next.js routes + `ƒ Proxy (Middleware)`).
+  - Rebuilt and restarted live Kiri Docker stack: auto-generated `STORAGE_ENCRYPTION_KEY`, `db-push` created `storageProvider`, all 6 services healthy with only `38490` and `38491` published externally.
+  - HTTP gates verified: `/api/health` 200, `/api/ready` 200, `/dashboard/users` 307, `/dashboard/storage` 307, `/api/ws-ticket` 401, `/api/admin/users` 401, `/api/admin/storage` 401.
+  - Live backend/realtime E2E smoke test passed: Fernet round-trip OK, `welcome` frame reported `pg_ok=True`, `rd_ok=True`, `pg_listen=True`, `redis_pubsub=True`, `ping`/`pong` probes (`pg_ms=5.2`, `rd_ms=0.8`), real PostgreSQL `INSERT` & `DELETE` on `storageProvider` pushed live `['INSERT', 'DELETE']` events over WebSocket via `pg_notify` → Redis Pub/Sub, reused ticket rejected with HTTP 403, and smoke row removed (`totalConnections: 0`).

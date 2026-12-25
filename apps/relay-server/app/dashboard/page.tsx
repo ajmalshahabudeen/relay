@@ -73,7 +73,7 @@ async function DashboardOverview() {
             href="/api/health"
             target="_blank"
             rel="noreferrer"
-            className="group flex items-center justify-between gap-4 rounded-3xl border border-white/10 bg-white/[0.02] p-5 transition-colors outline-none hover:border-primary/40 hover:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-primary"
+            className="group flex items-center justify-between gap-4 rounded-3xl border border-white/10 bg-white/2 p-5 transition-colors outline-none hover:border-primary/40 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-primary"
           >
             <div className="flex items-center gap-3.5">
               <HeartbeatIcon weight="bold" className="size-5 text-primary" />
@@ -96,7 +96,7 @@ async function DashboardOverview() {
             href="/api/ready"
             target="_blank"
             rel="noreferrer"
-            className="group flex items-center justify-between gap-4 rounded-3xl border border-white/10 bg-white/[0.02] p-5 transition-colors outline-none hover:border-primary/40 hover:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-primary"
+            className="group flex items-center justify-between gap-4 rounded-3xl border border-white/10 bg-white/2 p-5 transition-colors outline-none hover:border-primary/40 hover:bg-white/5 focus-visible:ring-2 focus-visible:ring-primary"
           >
             <div className="flex items-center gap-3.5">
               <PulseIcon weight="bold" className="size-5 text-primary" />

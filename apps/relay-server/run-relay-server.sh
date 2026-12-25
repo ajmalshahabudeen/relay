@@ -229,6 +229,12 @@ ensure_env_file() {
     updated=1
   fi
 
+  storage_key="$(get_env_value "STORAGE_ENCRYPTION_KEY" "")"
+  if [ -z "$storage_key" ] || [[ "$storage_key" == replace-with-* ]] || [[ "$storage_key" == change-me-* ]]; then
+    replace_env_value "STORAGE_ENCRYPTION_KEY" "$(generate_hex_secret 32)"
+    updated=1
+  fi
+
   if [ "$updated" -eq 1 ]; then
     chmod 600 "$ENV_FILE" 2>/dev/null || true
     log_ok "Generated strong random secrets in ${ENV_FILE}"

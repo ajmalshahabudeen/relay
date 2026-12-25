@@ -4,6 +4,7 @@ import threading
 import time
 from typing import Any
 
+from app.broker import publish_realtime_event
 from app.config import get_settings
 from app.recovery import (
     append_event,
@@ -151,33 +152,48 @@ def run_monitor_forever() -> None:
                     logger.warning("Redis auto-fix skipped: %s", reason)
 
         overall = "healthy" if (pg_health["ok"] and redis_health["ok"]) else "degraded"
-        save_monitor_status(
+        status_payload = {
+            "status": overall,
+            "config": {
+                "health_check_interval_seconds": settings.health_check_interval_seconds,
+                "deep_check_interval_seconds": settings.deep_check_interval_seconds,
+                "backup_interval_seconds": settings.backup_interval_seconds,
+                "backup_retention_count": settings.backup_retention_count,
+                "db_failure_threshold": settings.db_failure_threshold,
+                "redis_failure_threshold": settings.redis_failure_threshold,
+                "auto_repair_enabled": settings.auto_repair_enabled,
+                "auto_restore_enabled": settings.auto_restore_enabled,
+                "auto_repair_cooldown_seconds": settings.auto_repair_cooldown_seconds,
+                "max_repairs_per_hour": settings.max_repairs_per_hour,
+            },
+            "postgres": {
+                **pg_health,
+                "consecutive_failures": pg_failures,
+                "repairs_last_hour": len([ts for ts in pg_repair_history if (now - ts) < 3600]),
+            },
+            "redis": {
+                **redis_health,
+                "consecutive_failures": redis_failures,
+                "repairs_last_hour": len([ts for ts in redis_repair_history if (now - ts) < 3600]),
+            },
+            "backups": list_backups("all"),
+        }
+        save_monitor_status(status_payload)
+        publish_realtime_event(
+            "health.update",
             {
                 "status": overall,
-                "config": {
-                    "health_check_interval_seconds": settings.health_check_interval_seconds,
-                    "deep_check_interval_seconds": settings.deep_check_interval_seconds,
-                    "backup_interval_seconds": settings.backup_interval_seconds,
-                    "backup_retention_count": settings.backup_retention_count,
-                    "db_failure_threshold": settings.db_failure_threshold,
-                    "redis_failure_threshold": settings.redis_failure_threshold,
-                    "auto_repair_enabled": settings.auto_repair_enabled,
-                    "auto_restore_enabled": settings.auto_restore_enabled,
-                    "auto_repair_cooldown_seconds": settings.auto_repair_cooldown_seconds,
-                    "max_repairs_per_hour": settings.max_repairs_per_hour,
-                },
                 "postgres": {
-                    **pg_health,
+                    "ok": pg_health["ok"],
+                    "latency_ms": pg_health.get("latency_ms"),
                     "consecutive_failures": pg_failures,
-                    "repairs_last_hour": len([ts for ts in pg_repair_history if (now - ts) < 3600]),
                 },
                 "redis": {
-                    **redis_health,
+                    "ok": redis_health["ok"],
+                    "latency_ms": redis_health.get("latency_ms"),
                     "consecutive_failures": redis_failures,
-                    "repairs_last_hour": len([ts for ts in redis_repair_history if (now - ts) < 3600]),
                 },
-                "backups": list_backups("all"),
-            }
+            },
         )
         write_heartbeat(overall)
 

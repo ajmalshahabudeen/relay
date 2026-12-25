@@ -6,7 +6,7 @@ Only Next.js (`38490`) and FastAPI (`38491`) publish ports externally; PostgreSQ
 
 ## Files & Purposes
 
-- `package.json`: Next.js 16.5.3 workspace app (`relay-server`) depending on `@workspace/db`, `@workspace/auth`, `@workspace/mail`, `@workspace/ui`, `@phosphor-icons/react`, `motion`, `react-hook-form`, `@hookform/resolvers`, `zod`, `sonner`, and `next-themes`, configured for port `38490` with `dev`, `build`, `start`, `lint`, and `typecheck` scripts and `@workspace/{eslint-config,typescript-config}` + `@tailwindcss/postcss` devDeps. Created with `create-next-app` and aligned with `apps/web` Turborepo config.
+- `package.json`: Next.js 16.5.3 workspace app (`relay-server`) depending on `@workspace/db`, `@workspace/auth`, `@workspace/mail`, `@workspace/ui`, `@phosphor-icons/react`, `motion`, `partysocket`, `@tanstack/react-table`, `react-hook-form`, `@hookform/resolvers`, `zod`, `sonner`, and `next-themes`, configured for port `38490` with `dev`, `build`, `start`, `lint`, and `typecheck` scripts and `@workspace/{eslint-config,typescript-config}` + `@tailwindcss/postcss` devDeps. Updated on 2026-12-25.
 - `postcss.config.mjs`: Re-exports `@workspace/ui/postcss.config` for Tailwind CSS v4 processing matching `apps/web`. Created manually.
 - `components.json`: shadcn `aria-luma` configuration using `phosphor` icons and `@workspace/ui/*` aliases matching `apps/web`. Created manually.
 - `proxy.ts`: Next.js 16 Proxy guarding `/dashboard` and `/dashboard/:path*` via optimistic `getSessionCookie` redirect to `/login?next=...` and applying `Cache-Control: no-store` plus security response headers. Full DB session/role checks run in `app/dashboard/layout.tsx`. Created manually.

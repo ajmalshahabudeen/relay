@@ -101,6 +101,8 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.docker}@redis:6379/0
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:38490,http://127.0.0.1:38490}
       OPS_API_TOKEN: ${OPS_API_TOKEN:?Set OPS_API_TOKEN in .env.docker}
+      STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env.docker}
       BACKUP_DIR: /backups
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-1800}
       BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
@@ -112,7 +114,7 @@ services:
       AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
       AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
       MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider}
     volumes:
       - relay_backups:/backups
     ports:
@@ -162,7 +164,7 @@ services:
       DRAMATIQ_THREADS: ${DRAMATIQ_THREADS:-4}
       BACKUP_DIR: /backups
       BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider}
     volumes:
       - relay_backups:/backups
     healthcheck:
@@ -212,7 +214,7 @@ services:
       AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
       AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
       MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider}
     volumes:
       - relay_backups:/backups
     healthcheck:
@@ -257,6 +259,10 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-relay}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.docker}@postgres:5432/${POSTGRES_DB:-relay}?schema=public
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.docker}@redis:6379/0
       INTERNAL_API_URL: http://api:38491
+      FASTAPI_PORT: ${FASTAPI_PORT:-38491}
+      NEXT_PUBLIC_FASTAPI_PORT: ${FASTAPI_PORT:-38491}
+      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-}
+      OPS_API_TOKEN: ${OPS_API_TOKEN:?Set OPS_API_TOKEN in .env.docker}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env.docker}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:38490}
       NEXT_PUBLIC_BETTER_AUTH_URL: ${NEXT_PUBLIC_BETTER_AUTH_URL:-http://localhost:38490}

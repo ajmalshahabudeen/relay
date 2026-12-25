@@ -8,12 +8,14 @@ import { motion } from "motion/react";
 import {
   ArrowSquareOutIcon,
   CaretDownIcon,
+  HardDrivesIcon,
   HeartbeatIcon,
   HouseIcon,
   ListIcon,
   PulseIcon,
   SignOutIcon,
   SquaresFourIcon,
+  UsersIcon,
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
 import { authClient } from "@workspace/auth/client";
@@ -40,6 +42,8 @@ import {
 import { Spinner } from "@workspace/ui/components/spinner";
 import { cn } from "@workspace/ui/lib/utils";
 import type { AdminSessionUser } from "@/lib/auth-session";
+import { RealtimeProvider } from "./realtime-provider";
+import { SignalIndicator } from "./signal-indicator";
 
 function getInitials(name: string, email: string): string {
   const source = (name || email || "A").trim();
@@ -57,7 +61,25 @@ const PRIMARY_NAV = [
     icon: SquaresFourIcon,
     exact: true,
   },
+  {
+    href: "/dashboard/users",
+    label: "Users",
+    icon: UsersIcon,
+    exact: false,
+  },
+  {
+    href: "/dashboard/storage",
+    label: "Storage",
+    icon: HardDrivesIcon,
+    exact: false,
+  },
 ] as const;
+
+function getPageTitle(pathname: string): string {
+  if (pathname.startsWith("/dashboard/users")) return "Users";
+  if (pathname.startsWith("/dashboard/storage")) return "Storage";
+  return "Overview";
+}
 
 const STATUS_LINKS = [
   {
@@ -240,123 +262,145 @@ export function DashboardShell({
   );
 
   return (
-    <div className="min-h-svh w-full bg-black p-3 sm:p-4 md:p-5">
-      <div className="mx-auto grid min-h-[calc(100svh-1.5rem)] w-full max-w-[1440px] gap-3 sm:min-h-[calc(100svh-2rem)] sm:gap-4 md:min-h-[calc(100svh-2.5rem)] lg:grid-cols-[248px_minmax(0,1fr)]">
-        {/* Detached desktop sidebar */}
-        <aside className="hidden rounded-[2rem] bg-[#070709] ring-1 ring-white/10 lg:block">
-          {renderNavContent()}
-        </aside>
+    <RealtimeProvider>
+      <div className="min-h-svh w-full bg-black p-3 sm:p-4 md:p-5">
+        <div className="mx-auto grid min-h-[calc(100svh-1.5rem)] w-full max-w-[1440px] gap-3 sm:min-h-[calc(100svh-2rem)] sm:gap-4 md:min-h-[calc(100svh-2.5rem)] lg:grid-cols-[248px_minmax(0,1fr)]">
+          {/* Detached desktop sidebar */}
+          <aside className="hidden rounded-[2rem] bg-[#070709] ring-1 ring-white/10 lg:block">
+            {renderNavContent()}
+          </aside>
 
-        {/* Mobile navigation drawer */}
-        <Sheet
-          isOpen={mobileOpen}
-          onOpenChange={setMobileOpen}
-          side="left"
-          showCloseButton={false}
-          className="w-[272px] border-e border-white/10 bg-[#070709] p-0"
-        >
-          <SheetHeader className="sr-only">
-            <SheetTitle>Navigation</SheetTitle>
-            <SheetDescription>Routes and status links.</SheetDescription>
-          </SheetHeader>
-          {renderNavContent(() => setMobileOpen(false))}
-        </Sheet>
-
-        {/* Main detached content island */}
-        <div className="relative flex min-w-0 flex-col overflow-hidden rounded-[2rem] bg-[#070709] ring-1 ring-white/10 sm:rounded-[2.5rem]">
-          <header className="relay-glass-deep sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-6 sm:py-3.5">
-            <div className="flex items-center gap-3">
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                aria-label="Open navigation menu"
-                onPress={() => setMobileOpen(true)}
-                className="border border-white/10 bg-white/5 text-foreground hover:bg-white/10 lg:hidden"
-              >
-                <ListIcon weight="bold" />
-              </Button>
-              <span className="text-sm font-semibold text-foreground">
-                Overview
-              </span>
-            </div>
-
-            <DropdownMenuTrigger>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-9 gap-2 rounded-full border border-white/10 bg-white/4 ps-1.5 pe-3 text-foreground hover:bg-white/10"
-              >
-                <Avatar size="sm">
-                  {user.image ? (
-                    <AvatarImage src={user.image} alt={user.name} />
-                  ) : null}
-                  <AvatarFallback className="bg-primary/20 text-[10px] font-bold text-primary">
-                    {initials}
-                  </AvatarFallback>
-                </Avatar>
-                <span className="hidden max-w-[140px] truncate text-xs font-semibold sm:inline">
-                  {user.name}
-                </span>
-                <CaretDownIcon
-                  weight="bold"
-                  className="size-3.5 text-muted-foreground"
-                />
-              </Button>
-              <DropdownMenu
-                placement="bottom end"
-                className="relay-glass-deep w-56 border border-white/14"
-              >
-                <DropdownMenuLabel className="flex flex-col gap-0.5 py-2.5">
-                  <span className="text-sm font-semibold text-foreground">
-                    {user.name}
-                  </span>
-                  <span className="truncate text-[11px] font-normal text-muted-foreground">
-                    {user.email}
-                  </span>
-                </DropdownMenuLabel>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onAction={() => {
-                    router.push("/dashboard");
-                  }}
-                >
-                  <SquaresFourIcon weight="bold" />
-                  Overview
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onAction={() => {
-                    router.push("/");
-                  }}
-                >
-                  <HouseIcon weight="bold" />
-                  Home
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  variant="destructive"
-                  isDisabled={signingOut}
-                  onAction={() => {
-                    void handleSignOut();
-                  }}
-                >
-                  <SignOutIcon weight="bold" />
-                  {signingOut ? "Signing out…" : "Sign out"}
-                </DropdownMenuItem>
-              </DropdownMenu>
-            </DropdownMenuTrigger>
-          </header>
-
-          <motion.main
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 flex flex-1 flex-col gap-8 p-6 sm:p-8 lg:p-10"
+          {/* Mobile navigation drawer */}
+          <Sheet
+            isOpen={mobileOpen}
+            onOpenChange={setMobileOpen}
+            side="left"
+            showCloseButton={false}
+            className="w-[272px] border-e border-white/10 bg-[#070709] p-0"
           >
-            {children}
-          </motion.main>
+            <SheetHeader className="sr-only">
+              <SheetTitle>Navigation</SheetTitle>
+              <SheetDescription>Routes and status links.</SheetDescription>
+            </SheetHeader>
+            {renderNavContent(() => setMobileOpen(false))}
+          </Sheet>
+
+          {/* Main detached content island */}
+          <div className="relative flex min-w-0 flex-col overflow-hidden rounded-[2rem] bg-[#070709] ring-1 ring-white/10 sm:rounded-[2.5rem]">
+            <header className="relay-glass-deep sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-6 sm:py-3.5">
+              <div className="flex items-center gap-3">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="Open navigation menu"
+                  onPress={() => setMobileOpen(true)}
+                  className="border border-white/10 bg-white/5 text-foreground hover:bg-white/10 lg:hidden"
+                >
+                  <ListIcon weight="bold" />
+                </Button>
+                <span className="text-sm font-semibold text-foreground">
+                  {getPageTitle(pathname)}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <SignalIndicator />
+
+                <DropdownMenuTrigger>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-9 gap-2 rounded-full border border-white/10 bg-white/4 ps-1.5 pe-3 text-foreground hover:bg-white/10"
+                  >
+                    <Avatar size="sm">
+                      {user.image ? (
+                        <AvatarImage src={user.image} alt={user.name} />
+                      ) : null}
+                      <AvatarFallback className="bg-primary/20 text-[10px] font-bold text-primary">
+                        {initials}
+                      </AvatarFallback>
+                    </Avatar>
+                    <span className="hidden max-w-[140px] truncate text-xs font-semibold sm:inline">
+                      {user.name}
+                    </span>
+                    <CaretDownIcon
+                      weight="bold"
+                      className="size-3.5 text-muted-foreground"
+                    />
+                  </Button>
+                  <DropdownMenu
+                    placement="bottom end"
+                    className="relay-glass-deep w-56 border border-white/14"
+                  >
+                    <DropdownMenuLabel className="flex flex-col gap-0.5 py-2.5">
+                      <span className="text-sm font-semibold text-foreground">
+                        {user.name}
+                      </span>
+                      <span className="truncate text-[11px] font-normal text-muted-foreground">
+                        {user.email}
+                      </span>
+                    </DropdownMenuLabel>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onAction={() => {
+                        router.push("/dashboard");
+                      }}
+                    >
+                      <SquaresFourIcon weight="bold" />
+                      Overview
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onAction={() => {
+                        router.push("/dashboard/users");
+                      }}
+                    >
+                      <UsersIcon weight="bold" />
+                      Users
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onAction={() => {
+                        router.push("/dashboard/storage");
+                      }}
+                    >
+                      <HardDrivesIcon weight="bold" />
+                      Storage
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onAction={() => {
+                        router.push("/");
+                      }}
+                    >
+                      <HouseIcon weight="bold" />
+                      Home
+                    </DropdownMenuItem>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      variant="destructive"
+                      isDisabled={signingOut}
+                      onAction={() => {
+                        void handleSignOut();
+                      }}
+                    >
+                      <SignOutIcon weight="bold" />
+                      {signingOut ? "Signing out…" : "Sign out"}
+                    </DropdownMenuItem>
+                  </DropdownMenu>
+                </DropdownMenuTrigger>
+              </div>
+            </header>
+
+            <motion.main
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="relative z-10 flex flex-1 flex-col gap-8 p-6 sm:p-8 lg:p-10"
+            >
+              {children}
+            </motion.main>
+          </div>
         </div>
       </div>
-    </div>
+    </RealtimeProvider>
   );
 }

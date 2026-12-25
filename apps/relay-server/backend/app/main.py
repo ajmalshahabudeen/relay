@@ -1,4 +1,6 @@
+import asyncio
 import hmac
+import json
 import logging
 import time
 import uuid
@@ -7,13 +9,15 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from app.broker import create_redis_client, get_job_state, save_job_state
 from app.config import get_settings
+from app.crypto import mask_identifier
+from app.realtime import realtime_hub
 from app.recovery import (
     backup_postgres,
     backup_redis,
@@ -26,6 +30,39 @@ from app.recovery import (
     repair_redis_soft,
     restore_postgres_from_backup,
     restore_redis_from_backup,
+)
+from app.storage.models import (
+    GDriveStorageCreateRequest,
+    R2StorageCreateRequest,
+    S3StorageCreateRequest,
+    StorageUpdateRequest,
+    TelegramCreateChannelRequest,
+    TelegramSelectTargetRequest,
+    TelegramStartLoginRequest,
+    TelegramVerifyCodeRequest,
+    TelegramVerifyPasswordRequest,
+)
+from app.storage.providers import (
+    list_bucket_objects,
+    probe_gdrive_storage,
+    probe_r2_storage,
+    probe_s3_storage,
+    probe_telegram_storage,
+    tg_create_storage_channel,
+    tg_list_dialogs,
+    tg_logout_session,
+    tg_start_login,
+    tg_verify_code,
+    tg_verify_password,
+)
+from app.storage.repository import (
+    compute_storage_summary,
+    create_storage_provider,
+    delete_storage_provider,
+    get_storage_config,
+    get_storage_row,
+    list_storage_providers,
+    update_storage_provider,
 )
 from app.tasks import (
     backup_database_task,
@@ -92,6 +129,18 @@ def _check_redis() -> dict[str, Any]:
         client.close()
 
 
+def _extract_client_address(websocket: WebSocket) -> str:
+    forwarded = websocket.headers.get("x-forwarded-for", "").strip()
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    real_ip = websocket.headers.get("x-real-ip", "").strip()
+    if real_ip:
+        return real_ip
+    if websocket.client:
+        return f"{websocket.client.host}:{websocket.client.port}"
+    return "unknown"
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     logger.info(
@@ -101,7 +150,9 @@ async def lifespan(_app: FastAPI):
         settings.environment,
         settings.api_port,
     )
+    await realtime_hub.start()
     yield
+    await realtime_hub.stop()
     logger.info("Shutting down %s", settings.app_name)
 
 
@@ -144,6 +195,18 @@ class RepairRequest(BaseModel):
     confirm: bool = False
 
 
+class WsTicketRequest(BaseModel):
+    userId: str = Field(min_length=1, max_length=128)
+    email: str = Field(default="", max_length=256)
+    name: str = Field(default="Admin", max_length=256)
+    role: str = Field(default="admin", max_length=64)
+
+
+class InternalEventRequest(BaseModel):
+    type: str = Field(min_length=1, max_length=128)
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
 @app.get("/")
 def root() -> dict[str, Any]:
     return {
@@ -160,6 +223,7 @@ def health() -> dict[str, Any]:
         "service": "relay-server-api",
         "timestamp": datetime.now(UTC).isoformat(),
         "uptime_seconds": int(time.monotonic() - STARTED_AT),
+        "realtime": realtime_hub.status_summary,
     }
 
 
@@ -178,8 +242,126 @@ def ready() -> JSONResponse:
                 "database": database,
                 "redis": redis_check,
             },
+            "realtime": realtime_hub.status_summary,
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Realtime WebSocket & Internal Ticket / Event Bridge
+# ---------------------------------------------------------------------------
+
+
+@app.post("/internal/ws/ticket", dependencies=[Depends(require_ops_token)])
+async def create_ws_ticket(body: WsTicketRequest) -> dict[str, Any]:
+    return await realtime_hub.issue_ticket(body.model_dump())
+
+
+@app.post("/internal/events/publish", dependencies=[Depends(require_ops_token)])
+async def publish_internal_event(body: InternalEventRequest) -> dict[str, Any]:
+    await realtime_hub.publish_event(body.type, body.data)
+    return {"ok": True, "type": body.type}
+
+
+@app.websocket("/ws")
+async def realtime_websocket(websocket: WebSocket, ticket: str = Query(default="")):
+    ticket_data = await realtime_hub.consume_ticket(ticket)
+    if ticket_data is None:
+        await websocket.close(code=4401, reason="Invalid or expired WebSocket ticket")
+        return
+
+    await websocket.accept()
+    client_address = _extract_client_address(websocket)
+    conn = await realtime_hub.register(websocket, ticket_data, client_address)
+
+    try:
+        services = await realtime_hub.probe_services()
+        monitor = load_monitor_status()
+        await realtime_hub.send_json(
+            conn,
+            {
+                "type": "welcome",
+                "timestamp": datetime.now(UTC).isoformat(),
+                "data": {
+                    "connectionId": conn.connection_id,
+                    "clientAddress": client_address,
+                    "serverVersion": settings.app_version,
+                    "connectedAt": conn.connected_at,
+                    "protocol": websocket.url.scheme,
+                    "host": websocket.headers.get("host", ""),
+                    "user": {
+                        "id": conn.user_id,
+                        "name": conn.name,
+                        "email": conn.email,
+                        "role": conn.role,
+                    },
+                    "services": services,
+                    "healthMonitor": {
+                        "status": monitor.get("overall_status", monitor.get("status", "unknown")),
+                        "updatedAt": monitor.get("updated_at") or monitor.get("checked_at"),
+                    },
+                },
+            },
+        )
+
+        while True:
+            raw = await websocket.receive_text()
+            if not raw:
+                continue
+            try:
+                message = json.loads(raw)
+            except Exception:
+                continue
+            if not isinstance(message, dict):
+                continue
+
+            msg_type = str(message.get("type", ""))
+            if msg_type == "ping":
+                client_ts = message.get("clientTs")
+                include_probes = bool(message.get("includeProbes", False))
+                pong_data: dict[str, Any] = {
+                    "clientTs": client_ts,
+                    "serverTs": int(time.time() * 1000),
+                    "activeConnections": realtime_hub.active_connections,
+                }
+                if include_probes:
+                    pong_data["services"] = await realtime_hub.probe_services()
+                await realtime_hub.send_json(
+                    conn,
+                    {
+                        "type": "pong",
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "data": pong_data,
+                    },
+                )
+            elif msg_type == "refresh_status":
+                services = await realtime_hub.probe_services()
+                monitor = load_monitor_status()
+                await realtime_hub.send_json(
+                    conn,
+                    {
+                        "type": "telemetry.tick",
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "data": {
+                            **services,
+                            "healthMonitor": {
+                                "status": monitor.get("overall_status", monitor.get("status", "unknown")),
+                                "updatedAt": monitor.get("updated_at") or monitor.get("checked_at"),
+                            },
+                        },
+                    },
+                )
+    except WebSocketDisconnect:
+        pass
+    except Exception as exc:
+        logger.debug("WebSocket closed (%s): %s", conn.connection_id, exc)
+    finally:
+        await realtime_hub.unregister(conn.connection_id)
+
+
+# ---------------------------------------------------------------------------
+# Background Jobs & Ops Endpoints
+# ---------------------------------------------------------------------------
 
 
 @app.post("/jobs/ping", status_code=202)
@@ -335,3 +517,563 @@ def trigger_repair(body: RepairRequest) -> JSONResponse:
             "results": results,
         },
     )
+
+
+# ---------------------------------------------------------------------------
+# Multi-Provider Storage Management (internal X-Ops-Token protected)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/internal/storage", dependencies=[Depends(require_ops_token)])
+async def storage_list() -> dict[str, Any]:
+    items = await asyncio.to_thread(list_storage_providers)
+    return {
+        "items": items,
+        "summary": compute_storage_summary(items),
+    }
+
+
+@app.post("/internal/storage/s3", status_code=201, dependencies=[Depends(require_ops_token)])
+async def storage_create_s3(body: S3StorageCreateRequest) -> dict[str, Any]:
+    cfg: dict[str, Any] = {
+        "endpointUrl": (body.endpointUrl or "").strip() or None,
+        "region": body.region.strip(),
+        "bucket": body.bucket.strip(),
+        "accessKeyId": body.accessKeyId.strip(),
+        "secretAccessKey": body.secretAccessKey.strip(),
+        "prefix": body.prefix.strip(),
+        "forcePathStyle": body.forcePathStyle,
+        "quotaBytes": body.quotaBytes,
+    }
+    try:
+        probe = await probe_s3_storage(cfg)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    public_meta = {
+        "endpointUrl": cfg["endpointUrl"] or f"https://s3.{cfg['region']}.amazonaws.com",
+        "region": cfg["region"],
+        "bucket": cfg["bucket"],
+        "prefix": cfg["prefix"] or None,
+        "forcePathStyle": cfg["forcePathStyle"],
+        "accessKeyMasked": mask_identifier(cfg["accessKeyId"]),
+        "metricsTruncated": bool(probe.get("truncated", False)),
+    }
+    item = await asyncio.to_thread(
+        create_storage_provider,
+        name=body.name,
+        provider="s3",
+        config=cfg,
+        public_meta=public_meta,
+        status="connected",
+        used_bytes=probe["usedBytes"],
+        total_bytes=probe["totalBytes"],
+        object_count=probe["objectCount"],
+        last_latency_ms=probe["latencyMs"],
+        last_checked_at=datetime.now(UTC),
+        is_default=body.isDefault,
+        created_by_id=body.createdById,
+    )
+    await realtime_hub.publish_event("storage.changed", {"op": "INSERT", "id": item["id"], "provider": "s3"})
+    return item
+
+
+@app.post("/internal/storage/r2", status_code=201, dependencies=[Depends(require_ops_token)])
+async def storage_create_r2(body: R2StorageCreateRequest) -> dict[str, Any]:
+    cfg: dict[str, Any] = {
+        "accountId": body.accountId.strip(),
+        "bucket": body.bucket.strip(),
+        "accessKeyId": body.accessKeyId.strip(),
+        "secretAccessKey": body.secretAccessKey.strip(),
+        "cloudflareApiToken": (body.cloudflareApiToken or "").strip() or None,
+        "prefix": body.prefix.strip(),
+        "quotaBytes": body.quotaBytes,
+    }
+    try:
+        probe = await probe_r2_storage(cfg)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    public_meta = {
+        "accountIdMasked": mask_identifier(cfg["accountId"], 4, 4),
+        "endpointUrl": f"https://{cfg['accountId']}.r2.cloudflarestorage.com",
+        "region": "auto",
+        "bucket": cfg["bucket"],
+        "prefix": cfg["prefix"] or None,
+        "accessKeyMasked": mask_identifier(cfg["accessKeyId"]),
+        "hasUsageApiToken": bool(cfg["cloudflareApiToken"]),
+        "metricsSource": probe.get("metricsSource", "s3_scan"),
+        "metricsTruncated": bool(probe.get("truncated", False)),
+    }
+    item = await asyncio.to_thread(
+        create_storage_provider,
+        name=body.name,
+        provider="r2",
+        config=cfg,
+        public_meta=public_meta,
+        status="connected",
+        used_bytes=probe["usedBytes"],
+        total_bytes=probe["totalBytes"],
+        object_count=probe["objectCount"],
+        last_latency_ms=probe["latencyMs"],
+        last_checked_at=datetime.now(UTC),
+        is_default=body.isDefault,
+        created_by_id=body.createdById,
+    )
+    await realtime_hub.publish_event("storage.changed", {"op": "INSERT", "id": item["id"], "provider": "r2"})
+    return item
+
+
+@app.post("/internal/storage/gdrive", status_code=201, dependencies=[Depends(require_ops_token)])
+async def storage_create_gdrive(body: GDriveStorageCreateRequest) -> dict[str, Any]:
+    cfg: dict[str, Any] = {
+        "authMode": body.authMode,
+        "clientId": (body.clientId or "").strip() or None,
+        "clientSecret": (body.clientSecret or "").strip() or None,
+        "refreshToken": (body.refreshToken or "").strip() or None,
+        "serviceAccountJson": (body.serviceAccountJson or "").strip() or None,
+        "folderId": (body.folderId or "").strip() or None,
+    }
+    try:
+        probe = await probe_gdrive_storage(
+            cfg,
+            create_folder_if_missing=body.createFolderIfMissing,
+            folder_name=body.folderName,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if probe.get("folderId"):
+        cfg["folderId"] = probe["folderId"]
+
+    public_meta = {
+        "authMode": body.authMode,
+        "accountEmail": probe.get("accountEmail"),
+        "displayName": probe.get("displayName"),
+        "folderId": probe.get("folderId"),
+        "folderName": probe.get("folderName"),
+    }
+    item = await asyncio.to_thread(
+        create_storage_provider,
+        name=body.name,
+        provider="gdrive",
+        config=cfg,
+        public_meta=public_meta,
+        status="connected",
+        used_bytes=probe["usedBytes"],
+        total_bytes=probe["totalBytes"],
+        object_count=probe["objectCount"],
+        last_latency_ms=probe["latencyMs"],
+        last_checked_at=datetime.now(UTC),
+        is_default=body.isDefault,
+        created_by_id=body.createdById,
+    )
+    await realtime_hub.publish_event(
+        "storage.changed", {"op": "INSERT", "id": item["id"], "provider": "gdrive"}
+    )
+    return item
+
+
+@app.post(
+    "/internal/storage/telegram/start",
+    status_code=201,
+    dependencies=[Depends(require_ops_token)],
+)
+async def storage_telegram_start(body: TelegramStartLoginRequest) -> dict[str, Any]:
+    provider_id = f"stg_{uuid.uuid4().hex[:16]}"
+    try:
+        res = await tg_start_login(provider_id, body.apiId, body.apiHash, body.phone)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    item = await asyncio.to_thread(
+        create_storage_provider,
+        provider_id=provider_id,
+        name=body.name,
+        provider="telegram",
+        config={
+            "apiId": body.apiId,
+            "apiHash": body.apiHash.strip(),
+            "phone": body.phone.strip(),
+        },
+        public_meta={
+            "phoneMasked": res.get("phoneMasked"),
+            "targetPeerId": "0",
+            "targetPeerTitle": "Saved Messages",
+            "targetPeerKind": "saved",
+        },
+        status="awaiting_code",
+        is_default=body.isDefault,
+        created_by_id=body.createdById,
+    )
+    await realtime_hub.publish_event(
+        "storage.changed", {"op": "INSERT", "id": item["id"], "provider": "telegram"}
+    )
+    return {"phase": "awaiting_code", "item": item}
+
+
+@app.post(
+    "/internal/storage/telegram/{provider_id}/verify-code",
+    dependencies=[Depends(require_ops_token)],
+)
+async def storage_telegram_verify_code(
+    provider_id: str, body: TelegramVerifyCodeRequest
+) -> dict[str, Any]:
+    row = await asyncio.to_thread(get_storage_row, provider_id, False)
+    if not row or row.get("provider") != "telegram":
+        raise HTTPException(status_code=404, detail="Telegram storage provider not found.")
+    try:
+        res = await tg_verify_code(provider_id, body.code)
+    except Exception as exc:
+        await asyncio.to_thread(
+            update_storage_provider,
+            provider_id,
+            last_error=str(exc),
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if res["phase"] == "awaiting_password":
+        item = await asyncio.to_thread(
+            update_storage_provider,
+            provider_id,
+            status="awaiting_password",
+            clear_error=True,
+            public_meta={
+                "phoneMasked": res.get("phoneMasked"),
+                "twoFactorHint": res.get("hint"),
+            },
+        )
+        await realtime_hub.publish_event(
+            "storage.changed", {"op": "UPDATE", "id": provider_id, "provider": "telegram"}
+        )
+        return {"phase": "awaiting_password", "hint": res.get("hint"), "item": item}
+
+    item = await asyncio.to_thread(
+        update_storage_provider,
+        provider_id,
+        status="connected",
+        clear_error=True,
+        config=res["config"],
+        public_meta=res["publicMeta"],
+        last_checked_at=datetime.now(UTC),
+    )
+    await realtime_hub.publish_event(
+        "storage.changed", {"op": "UPDATE", "id": provider_id, "provider": "telegram"}
+    )
+    return {"phase": "connected", "item": item}
+
+
+@app.post(
+    "/internal/storage/telegram/{provider_id}/verify-password",
+    dependencies=[Depends(require_ops_token)],
+)
+async def storage_telegram_verify_password(
+    provider_id: str, body: TelegramVerifyPasswordRequest
+) -> dict[str, Any]:
+    row = await asyncio.to_thread(get_storage_row, provider_id, False)
+    if not row or row.get("provider") != "telegram":
+        raise HTTPException(status_code=404, detail="Telegram storage provider not found.")
+    try:
+        res = await tg_verify_password(provider_id, body.password)
+    except Exception as exc:
+        await asyncio.to_thread(
+            update_storage_provider,
+            provider_id,
+            last_error=str(exc),
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    item = await asyncio.to_thread(
+        update_storage_provider,
+        provider_id,
+        status="connected",
+        clear_error=True,
+        config=res["config"],
+        public_meta=res["publicMeta"],
+        last_checked_at=datetime.now(UTC),
+    )
+    await realtime_hub.publish_event(
+        "storage.changed", {"op": "UPDATE", "id": provider_id, "provider": "telegram"}
+    )
+    return {"phase": "connected", "item": item}
+
+
+@app.get(
+    "/internal/storage/telegram/{provider_id}/dialogs",
+    dependencies=[Depends(require_ops_token)],
+)
+async def storage_telegram_dialogs(provider_id: str) -> dict[str, Any]:
+    loaded = await asyncio.to_thread(get_storage_config, provider_id)
+    if not loaded or loaded[0].get("provider") != "telegram":
+        raise HTTPException(status_code=404, detail="Telegram storage provider not found.")
+    _row, cfg = loaded
+    try:
+        dialogs = await tg_list_dialogs(cfg)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"dialogs": dialogs}
+
+
+@app.post(
+    "/internal/storage/telegram/{provider_id}/channels",
+    status_code=201,
+    dependencies=[Depends(require_ops_token)],
+)
+async def storage_telegram_create_channel(
+    provider_id: str, body: TelegramCreateChannelRequest
+) -> dict[str, Any]:
+    loaded = await asyncio.to_thread(get_storage_config, provider_id)
+    if not loaded or loaded[0].get("provider") != "telegram":
+        raise HTTPException(status_code=404, detail="Telegram storage provider not found.")
+    row, cfg = loaded
+    try:
+        channel = await tg_create_storage_channel(cfg, body.title, body.about)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    item = None
+    if body.setAsTarget:
+        cfg["targetPeerId"] = int(channel["peerId"])
+        cfg["targetPeerTitle"] = channel["title"]
+        cfg["targetPeerKind"] = "channel"
+        cfg["targetAccessHash"] = channel["accessHash"]
+        meta = json.loads(row.get("publicMeta") or "{}") if isinstance(row.get("publicMeta"), str) else {}
+        meta.update(
+            {
+                "targetPeerId": channel["peerId"],
+                "targetPeerTitle": channel["title"],
+                "targetPeerKind": "channel",
+                "targetUsername": channel.get("username"),
+            }
+        )
+        item = await asyncio.to_thread(
+            update_storage_provider,
+            provider_id,
+            config=cfg,
+            public_meta=meta,
+            clear_error=True,
+        )
+        await realtime_hub.publish_event(
+            "storage.changed", {"op": "UPDATE", "id": provider_id, "provider": "telegram"}
+        )
+    return {"channel": channel, "item": item}
+
+
+@app.post(
+    "/internal/storage/telegram/{provider_id}/target",
+    dependencies=[Depends(require_ops_token)],
+)
+async def storage_telegram_select_target(
+    provider_id: str, body: TelegramSelectTargetRequest
+) -> dict[str, Any]:
+    loaded = await asyncio.to_thread(get_storage_config, provider_id)
+    if not loaded or loaded[0].get("provider") != "telegram":
+        raise HTTPException(status_code=404, detail="Telegram storage provider not found.")
+    row, cfg = loaded
+    cfg["targetPeerId"] = body.peerId
+    cfg["targetPeerTitle"] = body.title.strip()
+    cfg["targetPeerKind"] = body.kind
+    cfg["targetAccessHash"] = body.accessHash
+
+    meta = json.loads(row.get("publicMeta") or "{}") if isinstance(row.get("publicMeta"), str) else {}
+    meta.update(
+        {
+            "targetPeerId": str(body.peerId),
+            "targetPeerTitle": body.title.strip(),
+            "targetPeerKind": body.kind,
+            "targetUsername": body.username,
+        }
+    )
+    item = await asyncio.to_thread(
+        update_storage_provider,
+        provider_id,
+        config=cfg,
+        public_meta=meta,
+    )
+    await realtime_hub.publish_event(
+        "storage.changed", {"op": "UPDATE", "id": provider_id, "provider": "telegram"}
+    )
+    return item
+
+
+@app.patch("/internal/storage/{provider_id}", dependencies=[Depends(require_ops_token)])
+async def storage_update(provider_id: str, body: StorageUpdateRequest) -> dict[str, Any]:
+    loaded = await asyncio.to_thread(get_storage_config, provider_id)
+    if not loaded:
+        raise HTTPException(status_code=404, detail="Storage provider not found.")
+    row, cfg = loaded
+
+    new_cfg = None
+    set_total = False
+    new_total = None
+    if body.quotaBytes is not None and row["provider"] in ("s3", "r2"):
+        cfg["quotaBytes"] = body.quotaBytes
+        new_cfg = cfg
+        set_total = True
+        new_total = body.quotaBytes
+
+    item = await asyncio.to_thread(
+        update_storage_provider,
+        provider_id,
+        name=body.name,
+        is_enabled=body.isEnabled,
+        is_default=body.isDefault,
+        config=new_cfg,
+        total_bytes=new_total,
+        set_total_bytes=set_total,
+    )
+    await realtime_hub.publish_event(
+        "storage.changed", {"op": "UPDATE", "id": provider_id, "provider": row["provider"]}
+    )
+    return item  # type: ignore[return-value]
+
+
+@app.post("/internal/storage/{provider_id}/sync", dependencies=[Depends(require_ops_token)])
+async def storage_sync(provider_id: str) -> dict[str, Any]:
+    loaded = await asyncio.to_thread(get_storage_config, provider_id)
+    if not loaded:
+        raise HTTPException(status_code=404, detail="Storage provider not found.")
+    row, cfg = loaded
+    provider = row["provider"]
+    meta = json.loads(row.get("publicMeta") or "{}") if isinstance(row.get("publicMeta"), str) else {}
+
+    try:
+        if provider == "s3":
+            probe = await probe_s3_storage(cfg)
+            meta["metricsTruncated"] = bool(probe.get("truncated", False))
+            item = await asyncio.to_thread(
+                update_storage_provider,
+                provider_id,
+                status="connected",
+                clear_error=True,
+                public_meta=meta,
+                used_bytes=probe["usedBytes"],
+                total_bytes=probe["totalBytes"],
+                set_total_bytes=True,
+                object_count=probe["objectCount"],
+                last_latency_ms=probe["latencyMs"],
+                last_checked_at=datetime.now(UTC),
+            )
+        elif provider == "r2":
+            probe = await probe_r2_storage(cfg)
+            meta["metricsSource"] = probe.get("metricsSource", "s3_scan")
+            meta["metricsTruncated"] = bool(probe.get("truncated", False))
+            item = await asyncio.to_thread(
+                update_storage_provider,
+                provider_id,
+                status="connected",
+                clear_error=True,
+                public_meta=meta,
+                used_bytes=probe["usedBytes"],
+                total_bytes=probe["totalBytes"],
+                set_total_bytes=True,
+                object_count=probe["objectCount"],
+                last_latency_ms=probe["latencyMs"],
+                last_checked_at=datetime.now(UTC),
+            )
+        elif provider == "gdrive":
+            probe = await probe_gdrive_storage(cfg)
+            meta.update(
+                {
+                    "accountEmail": probe.get("accountEmail"),
+                    "displayName": probe.get("displayName"),
+                    "folderId": probe.get("folderId"),
+                    "folderName": probe.get("folderName"),
+                }
+            )
+            item = await asyncio.to_thread(
+                update_storage_provider,
+                provider_id,
+                status="connected",
+                clear_error=True,
+                public_meta=meta,
+                used_bytes=probe["usedBytes"],
+                total_bytes=probe["totalBytes"],
+                set_total_bytes=True,
+                object_count=probe["objectCount"],
+                last_latency_ms=probe["latencyMs"],
+                last_checked_at=datetime.now(UTC),
+            )
+        elif provider == "telegram":
+            probe = await probe_telegram_storage(cfg)
+            meta.update(
+                {
+                    "userId": probe.get("userId"),
+                    "firstName": probe.get("firstName"),
+                    "username": probe.get("username"),
+                }
+            )
+            item = await asyncio.to_thread(
+                update_storage_provider,
+                provider_id,
+                status="connected",
+                clear_error=True,
+                public_meta=meta,
+                used_bytes=probe["usedBytes"],
+                total_bytes=None,
+                set_total_bytes=True,
+                object_count=probe["objectCount"],
+                last_latency_ms=probe["latencyMs"],
+                last_checked_at=datetime.now(UTC),
+            )
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported provider: {provider}")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        item = await asyncio.to_thread(
+            update_storage_provider,
+            provider_id,
+            status="error",
+            last_error=str(exc),
+            last_checked_at=datetime.now(UTC),
+        )
+        await realtime_hub.publish_event(
+            "storage.changed", {"op": "UPDATE", "id": provider_id, "provider": provider, "status": "error"}
+        )
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    await realtime_hub.publish_event(
+        "storage.changed", {"op": "UPDATE", "id": provider_id, "provider": provider, "status": "connected"}
+    )
+    return item  # type: ignore[return-value]
+
+
+@app.get("/internal/storage/{provider_id}/objects", dependencies=[Depends(require_ops_token)])
+async def storage_objects(
+    provider_id: str,
+    prefix: str = Query(default=""),
+    limit: int = Query(default=25, ge=1, le=100),
+) -> dict[str, Any]:
+    loaded = await asyncio.to_thread(get_storage_config, provider_id)
+    if not loaded:
+        raise HTTPException(status_code=404, detail="Storage provider not found.")
+    row, cfg = loaded
+    if row["provider"] not in ("s3", "r2"):
+        return {"objects": []}
+    try:
+        objects = await list_bucket_objects(cfg, is_r2=(row["provider"] == "r2"), prefix=prefix, limit=limit)
+        return {"objects": objects}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.delete("/internal/storage/{provider_id}", dependencies=[Depends(require_ops_token)])
+async def storage_delete(
+    provider_id: str,
+    logout_telegram: bool = Query(default=False),
+) -> dict[str, Any]:
+    loaded = await asyncio.to_thread(get_storage_config, provider_id)
+    if not loaded:
+        raise HTTPException(status_code=404, detail="Storage provider not found.")
+    row, cfg = loaded
+    if logout_telegram and row["provider"] == "telegram":
+        await tg_logout_session(cfg)
+
+    deleted = await asyncio.to_thread(delete_storage_provider, provider_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Storage provider not found.")
+    await realtime_hub.publish_event(
+        "storage.changed", {"op": "DELETE", "id": provider_id, "provider": row["provider"]}
+    )
+    return {"ok": True, "id": provider_id}

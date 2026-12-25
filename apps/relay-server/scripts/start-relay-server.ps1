@@ -192,7 +192,8 @@ function Ensure-EnvFile {
         @{ Key = "POSTGRES_PASSWORD"; Bytes = 24 },
         @{ Key = "REDIS_PASSWORD"; Bytes = 24 },
         @{ Key = "BETTER_AUTH_SECRET"; Bytes = 32 },
-        @{ Key = "OPS_API_TOKEN"; Bytes = 32 }
+        @{ Key = "OPS_API_TOKEN"; Bytes = 32 },
+        @{ Key = "STORAGE_ENCRYPTION_KEY"; Bytes = 32 }
     )
 
     foreach ($spec in $secretSpecs) {

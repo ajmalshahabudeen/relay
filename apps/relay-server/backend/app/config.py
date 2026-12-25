@@ -43,8 +43,18 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:38490,http://127.0.0.1:38490"
     dramatiq_job_ttl_seconds: int = 3600
 
-    # Protected /ops/* API token (fail-closed when empty)
+    # Protected /ops/* and /internal/* API token (fail-closed when empty)
     ops_api_token: str = ""
+    # Dedicated Fernet encryption key for persisted storage provider credentials.
+    # Falls back to HKDF-derived key from BETTER_AUTH_SECRET if unset.
+    storage_encryption_key: str = ""
+    better_auth_secret: str = ""
+
+    # WebSocket & realtime pub/sub settings
+    ws_ticket_ttl_seconds: int = 60
+    ws_heartbeat_interval_seconds: int = 15
+    realtime_channel: str = "relay:realtime"
+    pg_notify_channel: str = "relay_events"
 
     # Health monitor, automated backup, and self-healing recovery settings
     backup_dir: str = "/backups"
@@ -59,7 +69,7 @@ class Settings(BaseSettings):
     auto_repair_cooldown_seconds: int = 300
     max_repairs_per_hour: int = 3
     required_db_tables: str = (
-        "user,session,account,verification,passkey,organization,member,invitation,twoFactor"
+        "user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider"
     )
 
     @property
