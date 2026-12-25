@@ -50,7 +50,7 @@ export function SiteHeader() {
   }
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-3 z-40 sm:top-4 md:top-6">
+    <header className="pointer-events-none fixed inset-x-0 top-6 z-40 sm:top-8 md:top-10">
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-3 sm:px-4 lg:px-0">
         <nav
           aria-label="Primary"

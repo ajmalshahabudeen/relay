@@ -72,3 +72,12 @@
   - Verified:
     - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
     - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
+
+[2026-12-25]
+- Request: Separate the floating header top border from the hero section's top border so they do not sit on the same horizontal line.
+- Actions:
+  - Updated `apps/web/components/site-header.tsx` from `top-3 sm:top-4 md:top-6` to `top-6 sm:top-8 md:top-10`, offsetting the pill cleanly inside the `p-3 sm:p-4 md:p-6` hero and `lg:top-6` sticky showcase panels (leaving ~38–54px clearance above foreground content).
+  - Updated `apps/web/components/docs.md`.
+  - Verified:
+    - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
+    - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
