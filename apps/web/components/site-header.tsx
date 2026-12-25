@@ -58,7 +58,7 @@ export function SiteHeader() {
           : "translate-y-3 delay-75 sm:translate-y-4",
       ].join(" ")}
     >
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-3 sm:px-4 lg:px-0">
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-7 sm:px-10 lg:px-0">
         <nav
           aria-label="Primary"
           className={[

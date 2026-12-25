@@ -90,3 +90,12 @@
   - Verified:
     - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
     - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
+
+[2026-12-25]
+- Request: Make the mobile header narrower so it does not touch the hero panel's side borders.
+- Actions:
+  - Updated `apps/web/components/site-header.tsx` inner wrapper from `px-3 sm:px-4 lg:px-0` to `px-7 sm:px-10 lg:px-0` so the header and mobile menu sit cleanly inset inside the hero panel borders (`p-3 sm:p-4 md:p-6`) on mobile and tablet widths.
+  - Updated `apps/web/components/docs.md`.
+  - Verified:
+    - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
+    - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
