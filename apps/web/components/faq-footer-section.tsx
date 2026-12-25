@@ -61,7 +61,7 @@ export function FaqSection() {
           <LinkButton
             href={`mailto:${SITE.email}`}
             variant="outline"
-            className="mt-1 h-10 border-white/14 bg-white/[0.03] px-4 text-xs font-mono text-foreground hover:bg-white/[0.08]"
+            className="mt-1 h-10 border-white/14 bg-white/3 px-4 text-xs font-mono text-foreground hover:bg-white/8"
           >
             <EnvelopeSimpleIcon weight="bold" />
             {SITE.email}
@@ -69,12 +69,12 @@ export function FaqSection() {
         </div>
 
         <div className="lg:col-span-7">
-          <Accordion className="rounded-[2rem] border border-white/10 bg-black/50 backdrop-blur-md">
+          <Accordion className="relay-glass-subtle rounded-[2rem] border border-white/10">
             {FAQ_ENTRIES.map((item) => (
               <AccordionItem
                 key={item.id}
                 id={item.id}
-                className="border-white/10 data-open:bg-white/[0.03]"
+                className="border-white/10 data-open:bg-white/3"
               >
                 <AccordionTrigger className="px-6 py-5 text-base font-semibold text-foreground no-underline hover:no-underline hover:text-primary">
                   {item.question}
@@ -140,7 +140,7 @@ export function FooterIsland() {
               href={`mailto:${SITE.email}`}
               variant="outline"
               size="lg"
-              className="h-11 border-white/14 bg-white/[0.03] px-5 font-semibold text-foreground hover:bg-white/[0.08]"
+              className="h-11 border-white/14 bg-white/3 px-5 font-semibold text-foreground hover:bg-white/8"
             >
               <EnvelopeSimpleIcon weight="bold" />
               Email
@@ -266,7 +266,7 @@ export function FooterIsland() {
       <motion.div
         aria-hidden="true"
         style={{ y: wordY }}
-        className="pointer-events-none mt-4 -mb-[0.18em] text-center font-extrabold tracking-[-0.068em] text-white/[0.06] select-none will-change-transform text-[clamp(5.2rem,24vw,22rem)] leading-[0.76]"
+        className="pointer-events-none mt-4 mb-[-0.18em] text-center font-extrabold tracking-[-0.068em] text-white/6 select-none will-change-transform text-[clamp(5.2rem,24vw,22rem)] leading-[0.76]"
       >
         RELAY
       </motion.div>

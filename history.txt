@@ -40,3 +40,16 @@
     - `bun run build --filter=web` — exit 0 (Next.js 16.5.1 statically prerendered `/`, `/_not-found`, `/manifest.webmanifest`, `/opengraph-image`, `/robots.txt`, `/sitemap.xml`, and `/twitter-image`).
     - Smoke-tested all routes on `http://localhost:3099` — all returned 200 (and unknown route 404) with `google-site-verification`, JSON-LD, tagline, and `og:image` present.
     - Chrome DevTools remote debugging was unavailable, so interactive visual browser QA could not connect.
+
+[2026-12-25]
+- Request: Fix transparent components (especially the floating header) that were missing actual backdrop blur, making overlapping content hard to read.
+- Root cause: In `apps/web/app/relay.css`, `-webkit-backdrop-filter` was declared *after* `backdrop-filter`, causing LightningCSS (Next.js 16 Turbopack) to strip standard `backdrop-filter` completely from both dev and production CSS bundles (leaving only `-webkit-backdrop-filter`).
+- Actions:
+  - Updated `apps/web/app/relay.css` to place `-webkit-backdrop-filter` before `backdrop-filter`, strengthen blur/tint values, and add `.relay-glass-deep` (`rgb(6 6 8 / 76%)`, `blur(32px) saturate(150%)`) for scrolled header, dialog, and mobile menu readability.
+  - Updated `site-header.tsx` (`.relay-glass-subtle` → `.relay-glass-deep` on scroll, removed `bg-zinc-950/90` override on `Dialog`, brighter `text-zinc-300` nav links, `.relay-glass-deep` mobile menu).
+  - Added/strengthened backdrop blur across translucent surfaces in `hero-section.tsx` (`TabsList`, endpoint pill), `network-section.tsx` (`TabsList`, node cards, `CodeBlock` via `.relay-glass-subtle`), `privacy-section.tsx` (bottom two cards switched to `.relay-glass-subtle`), and `faq-footer-section.tsx` (`Accordion` switched to `.relay-glass-subtle`).
+  - Updated `apps/web/app/docs.md` and `apps/web/components/docs.md`.
+  - Verified:
+    - `bun run lint --filter=web` — exit 0.
+    - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
+    - Inspected compiled `.next/static/chunks/*.css` and confirmed both `-webkit-backdrop-filter` and standard `backdrop-filter` are emitted for `.relay-glass`, `.relay-glass-subtle`, and `.relay-glass-deep`.

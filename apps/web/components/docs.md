@@ -11,8 +11,8 @@ Client UI components powering the Relay landing page, smooth inertia scrolling, 
   - **Purpose**: Renders a detached, zero-background custom overlay scrollbar pill thumb on the right edge (`md+`), sized and positioned via GPU `translate3d` synced to Lenis/native scroll with pointer dragging, invisible track click-to-jump, idle fade-out, and lime hover/active state.
   - **How it was created**: Created on 2026-12-25.
 - `site-header.tsx`
-  - **Purpose**: Detached floating translucent pill navbar (`top-3..6`, `inset-x-3..6`) with Relay logo, 4 section anchors, GitHub `LinkButton`, `@workspace/ui` `Dialog` for coming-soon release links & email contact, and a detached rounded mobile menu drawer.
-  - **How it was created**: Created on 2026-12-25.
+  - **Purpose**: Detached floating translucent blurred pill navbar (`top-3..6`, `inset-x-3..6`, switching from `.relay-glass-subtle` at top to `.relay-glass-deep` on scroll for readability) with Relay logo, 4 section anchors, GitHub `LinkButton`, frosted `@workspace/ui` `Dialog` for coming-soon release links & email contact, and a detached frosted mobile menu drawer.
+  - **How it was created**: Created on 2026-12-25; updated on 2026-12-25 to use `.relay-glass-deep`, remove the near-opaque dialog override, and brighten nav link contrast.
 - `hero-section.tsx`
   - **Purpose**: Full-viewport detached rounded hero island featuring monumental parallax `RELAY` and `E2EE` background typography, the `Messages moving between devices` `<h1>`, smooth-scroll CTA, GitHub button, and an interactive translucent blurred message-flow preview built with `@workspace/ui` `Tabs`, `Message`, `Bubble`, and `Kbd`.
   - **How it was created**: Created on 2026-12-25.
@@ -26,8 +26,8 @@ Client UI components powering the Relay landing page, smooth inertia scrolling, 
   - **Purpose**: Scroll-driven horizontal showcase on desktop (`lg:sticky` detached island with `SOON` parallax backdrop, measured `ResizeObserver` track shift, and lime scroll progress bar) and a native horizontal snap strip on mobile/tablet displaying Android, iOS, Desktop, and Server as coming soon plus a GitHub end-cap card.
   - **How it was created**: Created on 2026-12-25.
 - `privacy-section.tsx`
-  - **Purpose**: Asymmetric typographic bento with a solid lime `#A5FB2A` `Free forever. No catch.` anchor card and parallax-offset dark/blurred panels covering end-to-end encryption, zero in-app analytics, and open-source transparency, layered over monumental `FREE` type.
-  - **How it was created**: Created on 2026-12-25.
+  - **Purpose**: Asymmetric typographic bento with a solid lime `#A5FB2A` `Free forever. No catch.` anchor card and parallax-offset frosted translucent glass panels (`.relay-glass` and `.relay-glass-subtle`) covering end-to-end encryption, zero in-app analytics, and open-source transparency, layered over monumental `FREE` type.
+  - **How it was created**: Created on 2026-12-25; updated on 2026-12-25 so all right-stack panels use translucent blurred surfaces over the `FREE` backdrop.
 - `faq-footer-section.tsx`
   - **Purpose**: Exports `FaqSection` (minimal `@workspace/ui` `Accordion` FAQ over `ASK` parallax type) and `FooterIsland` (detached rounded footer with real links to repository governance files, contact email, and monumental cropped `RELAY` wordmark).
   - **How it was created**: Created on 2026-12-25.

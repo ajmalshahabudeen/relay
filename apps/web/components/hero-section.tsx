@@ -67,7 +67,7 @@ export function HeroSection() {
       <motion.div
         aria-hidden="true"
         style={{ y: megaTextY, x: megaTextX }}
-        className="pointer-events-none absolute -bottom-[0.12em] -left-[0.03em] font-extrabold tracking-[-0.065em] text-white/[0.06] select-none will-change-transform text-[clamp(6.8rem,27vw,27rem)] leading-[0.76]"
+        className="pointer-events-none absolute bottom-[-0.12em] left-[-0.03em] font-extrabold tracking-[-0.065em] text-white/6 select-none will-change-transform text-[clamp(6.8rem,27vw,27rem)] leading-[0.76]"
       >
         RELAY
       </motion.div>
@@ -80,7 +80,7 @@ export function HeroSection() {
         >
           <Badge
             variant="outline"
-            className="h-7 border-white/14 bg-white/[0.04] px-3 text-xs font-medium text-muted-foreground"
+            className="h-7 border-white/14 bg-white/4 px-3 text-xs font-medium text-muted-foreground"
           >
             Open source · {SITE.license}
           </Badge>
@@ -118,7 +118,7 @@ export function HeroSection() {
               rel="noreferrer"
               variant="outline"
               size="lg"
-              className="h-12 border-white/14 bg-white/[0.03] px-6 text-sm font-semibold text-foreground hover:bg-white/[0.08]"
+              className="h-12 border-white/14 bg-white/3 px-6 text-sm font-semibold text-foreground hover:bg-white/8"
             >
               <GithubLogoIcon weight="fill" />
               GitHub
@@ -146,7 +146,7 @@ export function HeroSection() {
 
                 <TabsList
                   aria-label="Preview network route"
-                  className="h-9 bg-black/55 p-1 ring-1 ring-white/10"
+                  className="h-9 bg-black/55 p-1 ring-1 ring-white/10 backdrop-blur-md"
                 >
                   {NETWORK_MODES.map((mode) => (
                     <TabsTrigger
@@ -167,7 +167,7 @@ export function HeroSection() {
               {NETWORK_MODES.map((mode) => (
                 <TabsContent key={mode.id} id={mode.id} className="outline-none">
                   <div className="flex flex-col gap-4">
-                    <div className="flex items-center justify-between rounded-2xl bg-black/45 px-4 py-2.5 ring-1 ring-white/8">
+                    <div className="flex items-center justify-between rounded-2xl bg-black/45 px-4 py-2.5 ring-1 ring-white/8 backdrop-blur-md">
                       <span className="font-mono text-xs text-foreground">
                         {mode.endpoint}
                       </span>
@@ -182,7 +182,7 @@ export function HeroSection() {
                           <MessageHeader>{mode.previewMessageFrom}</MessageHeader>
                           <BubbleGroup>
                             <Bubble variant="secondary" align="start">
-                              <BubbleContent className="bg-white/[0.08] text-foreground ring-1 ring-white/8">
+                              <BubbleContent className="bg-white/8 text-foreground ring-1 ring-white/8">
                                 {mode.previewBubble}
                               </BubbleContent>
                             </Bubble>

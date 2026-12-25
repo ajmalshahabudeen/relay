@@ -96,15 +96,22 @@ html.lenis body {
   }
 }
 
-/* Deliberate translucent dark glass strictly for floating/overlapping layers */
+/* Deliberate translucent dark glass strictly for floating/overlapping layers.
+   Keep -webkit-backdrop-filter BEFORE backdrop-filter so LightningCSS retains both. */
 .relay-glass {
-  background-color: rgb(10 10 12 / 62%);
-  backdrop-filter: blur(22px) saturate(135%);
-  -webkit-backdrop-filter: blur(22px) saturate(135%);
+  background-color: rgb(8 8 10 / 68%);
+  -webkit-backdrop-filter: blur(28px) saturate(145%);
+  backdrop-filter: blur(28px) saturate(145%);
 }
 
 .relay-glass-subtle {
-  background-color: rgb(14 14 18 / 48%);
-  backdrop-filter: blur(18px) saturate(125%);
-  -webkit-backdrop-filter: blur(18px) saturate(125%);
+  background-color: rgb(10 10 13 / 56%);
+  -webkit-backdrop-filter: blur(24px) saturate(135%);
+  backdrop-filter: blur(24px) saturate(135%);
+}
+
+.relay-glass-deep {
+  background-color: rgb(6 6 8 / 76%);
+  -webkit-backdrop-filter: blur(32px) saturate(150%);
+  backdrop-filter: blur(32px) saturate(150%);
 }

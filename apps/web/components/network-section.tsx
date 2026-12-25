@@ -65,7 +65,7 @@ export function NetworkSection() {
       <motion.div
         aria-hidden="true"
         style={{ y: backdropY }}
-        className="pointer-events-none absolute -right-[0.04em] bottom-[2%] font-extrabold tracking-[-0.07em] text-white/[0.045] select-none will-change-transform text-[clamp(8.5rem,30vw,28rem)] leading-[0.75]"
+        className="pointer-events-none absolute right-[-0.04em] bottom-[2%] font-extrabold tracking-[-0.07em] text-white/4.5 select-none will-change-transform text-[clamp(8.5rem,30vw,28rem)] leading-[0.75]"
       >
         OWN
       </motion.div>
@@ -91,7 +91,7 @@ export function NetworkSection() {
 
             <TabsList
               aria-label="Self-hosting network modes"
-              className="h-11 bg-black/70 p-1.5 ring-1 ring-white/10"
+              className="h-11 bg-black/65 p-1.5 ring-1 ring-white/10 backdrop-blur-xl"
             >
               {NETWORK_MODES.map((mode) => (
                 <TabsTrigger
@@ -121,8 +121,8 @@ export function NetworkSection() {
 
                   {/* Clean horizontal node topology */}
                   <div className="grid items-center gap-3 sm:grid-cols-[1fr_auto_1fr_auto_1fr]">
-                    <div className="flex items-center gap-3 rounded-2xl bg-black/60 p-4 ring-1 ring-white/10 sm:flex-col sm:items-start">
-                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-foreground">
+                    <div className="flex items-center gap-3 rounded-2xl bg-black/60 p-4 ring-1 ring-white/10 backdrop-blur-md sm:flex-col sm:items-start">
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/6 text-foreground">
                         <DeviceMobileIcon weight="bold" className="size-5" />
                       </div>
                       <div className="min-w-0">
@@ -159,8 +159,8 @@ export function NetworkSection() {
                       className="hidden h-px w-8 border-t border-dashed border-white/25 sm:block"
                     />
 
-                    <div className="flex items-center gap-3 rounded-2xl bg-black/60 p-4 ring-1 ring-white/10 sm:flex-col sm:items-start">
-                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/[0.06] text-foreground">
+                    <div className="flex items-center gap-3 rounded-2xl bg-black/60 p-4 ring-1 ring-white/10 backdrop-blur-md sm:flex-col sm:items-start">
+                      <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-white/6 text-foreground">
                         <DesktopIcon weight="bold" className="size-5" />
                       </div>
                       <div className="min-w-0">
@@ -176,7 +176,7 @@ export function NetworkSection() {
                 </div>
 
                 {/* Example config snippet using @workspace/ui CodeBlock */}
-                <CodeBlock className="flex flex-col justify-between rounded-[2rem] bg-black/75 ring-1 ring-white/10 lg:col-span-5">
+                <CodeBlock className="relay-glass-subtle flex flex-col justify-between rounded-[2rem] ring-1 ring-white/10 lg:col-span-5">
                   <CodeBlockHeader className="border-b border-white/8 px-6 py-4">
                     <CodeBlockTitle className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
                       <TerminalWindowIcon weight="bold" className="size-4 text-primary" />

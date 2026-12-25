@@ -34,7 +34,7 @@ export function PrivacySection() {
       <motion.div
         aria-hidden="true"
         style={{ y: freeY }}
-        className="pointer-events-none absolute -top-6 left-4 font-extrabold tracking-[-0.065em] text-white/[0.04] select-none will-change-transform text-[clamp(7.5rem,28vw,27rem)] leading-[0.76]"
+        className="pointer-events-none absolute -top-6 left-4 font-extrabold tracking-[-0.065em] text-white/4 select-none will-change-transform text-[clamp(7.5rem,28vw,27rem)] leading-[0.76]"
       >
         FREE
       </motion.div>
@@ -51,7 +51,7 @@ export function PrivacySection() {
           <div className="flex flex-col gap-5">
             <h2
               id="privacy-heading"
-              className="text-balance font-extrabold tracking-[-0.05em] text-[#0e0f13] text-[clamp(2.6rem,5.4vw,4.75rem)] leading-[0.92]"
+              className="text-balance font-extrabold tracking-tighter text-[#0e0f13] text-[clamp(2.6rem,5.4vw,4.75rem)] leading-[0.92]"
             >
               Free forever. No catch.
             </h2>
@@ -98,7 +98,7 @@ export function PrivacySection() {
           </div>
 
           <div className="grid flex-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col justify-between gap-6 rounded-[2rem] bg-[#111114] p-7 ring-1 ring-white/10">
+            <div className="relay-glass-subtle flex flex-col justify-between gap-6 rounded-[2rem] p-7 ring-1 ring-white/10">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs uppercase tracking-[0.14em] text-muted-foreground">
                   Apps & server
@@ -115,7 +115,7 @@ export function PrivacySection() {
               </div>
             </div>
 
-            <div className="flex flex-col justify-between gap-6 rounded-[2rem] bg-[#111114] p-7 ring-1 ring-white/10">
+            <div className="relay-glass-subtle flex flex-col justify-between gap-6 rounded-[2rem] p-7 ring-1 ring-white/10">
               <div className="flex items-center justify-between">
                 <span className="font-mono text-xs uppercase tracking-[0.14em] text-muted-foreground">
                   Codebase

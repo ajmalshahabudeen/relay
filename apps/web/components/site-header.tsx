@@ -51,14 +51,14 @@ export function SiteHeader() {
 
   return (
     <header className="pointer-events-none fixed inset-x-3 top-3 z-40 sm:inset-x-4 sm:top-4 md:inset-x-6 md:top-6">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-2">
+      <div className="mx-auto flex max-w-360 flex-col gap-2">
         <nav
           aria-label="Primary"
           className={[
             "pointer-events-auto flex items-center justify-between gap-3 rounded-full px-2.5 py-2 ring-1 transition-all duration-300 sm:px-3.5",
             scrolled
-              ? "relay-glass shadow-2xl shadow-black/60 ring-white/14"
-              : "relay-glass-subtle ring-white/10",
+              ? "relay-glass-deep shadow-2xl shadow-black/75 ring-white/16"
+              : "relay-glass-subtle shadow-lg shadow-black/35 ring-white/12",
           ].join(" ")}
         >
           {/* Brand mark */}
@@ -91,7 +91,7 @@ export function SiteHeader() {
                 key={link.href}
                 href={link.href}
                 onClick={(e) => handleAnchor(e, link.href)}
-                className="rounded-full px-3.5 py-1.5 text-sm font-medium text-muted-foreground transition-colors outline-none hover:bg-white/6 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary"
+                className="rounded-full px-3.5 py-1.5 text-sm font-medium text-zinc-300 transition-colors outline-none hover:bg-white/10 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary"
               >
                 {link.label}
               </a>
@@ -117,7 +117,7 @@ export function SiteHeader() {
                 Updates
                 <ArrowUpRightIcon weight="bold" />
               </Button>
-              <Dialog className="relay-glass max-w-md border border-white/12 bg-zinc-950/90 p-6 sm:rounded-[2rem]">
+              <Dialog className="relay-glass-deep max-w-md border border-white/14 p-6 sm:rounded-[2rem]">
                 <DialogHeader>
                   <div className="mb-1 flex items-center gap-2">
                     <Image
@@ -196,7 +196,7 @@ export function SiteHeader() {
 
         {/* Detached mobile menu card */}
         {menuOpen && (
-          <div className="pointer-events-auto relay-glass rounded-[1.75rem] p-3 shadow-2xl shadow-black/70 ring-1 ring-white/12 md:hidden">
+          <div className="pointer-events-auto relay-glass-deep rounded-[1.75rem] p-3 shadow-2xl shadow-black/80 ring-1 ring-white/14 md:hidden">
             <div className="flex flex-col gap-1">
               {NAV_LINKS.map((link) => (
                 <a

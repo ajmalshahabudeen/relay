@@ -8,8 +8,8 @@ This directory holds the Next.js App Router entry files, styles, metadata routes
   - **Purpose**: Root App Router layout permanently locked to pure-black dark mode (`<html className="dark">`), loading `Manrope` (weights 400–800) and `Geist_Mono`, importing `@workspace/ui/globals.css` and `./relay.css`, exporting full SEO metadata (preserving `verification.google`), wrapping children in `SmoothScrollProvider` + `OverlayScrollbar`, and keeping Vercel `<Analytics />` for the landing page.
   - **How it was created**: Scaffolded in the initial commit (`141ced2`), updated in `86453d4` for Google site verification and Vercel Analytics, and rewritten on 2026-12-25 for the pure-black Relay landing page without a theme toggle.
 - `relay.css`
-  - **Purpose**: Scoped pure-black theme overrides (`#000000` canvas, `#A5FB2A` primary matching `logo.png`, `#0E0F13` primary-foreground for 15.8:1 contrast), hidden native scrollbars, Lenis base styles, `.relay-outline-text` hollow monumental stroke typography, and `.relay-glass` / `.relay-glass-subtle` translucent blur utilities for overlapping layers.
-  - **How it was created**: Created on 2026-12-25 alongside the Relay landing page.
+  - **Purpose**: Scoped pure-black theme overrides (`#000000` canvas, `#A5FB2A` primary matching `logo.png`, `#0E0F13` primary-foreground for 15.8:1 contrast), hidden native scrollbars, Lenis base styles, `.relay-outline-text` hollow monumental stroke typography, and `.relay-glass` / `.relay-glass-subtle` / `.relay-glass-deep` translucent blur utilities (`-webkit-backdrop-filter` ordered before `backdrop-filter` so LightningCSS retains both).
+  - **How it was created**: Created on 2026-12-25 alongside the Relay landing page; updated on 2026-12-25 to fix LightningCSS stripping standard `backdrop-filter`, add `.relay-glass-deep`, and strengthen blur/tint readability.
 - `page.tsx`
   - **Purpose**: Server Component route (`/`) injecting escaped JSON-LD structured data (`WebSite`, `SoftwareApplication`, `FAQPage`) and rendering `<LandingPage />`.
   - **How it was created**: Scaffolded in `141ced2` and replaced on 2026-12-25 with the Relay landing page entry.
