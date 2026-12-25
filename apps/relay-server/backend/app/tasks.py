@@ -8,6 +8,15 @@ import psycopg
 from app import broker as _broker  # noqa: F401 - ensures RedisBroker is registered
 from app.broker import save_job_state
 from app.config import get_settings
+from app.recovery import (
+    backup_postgres,
+    backup_redis,
+    check_postgres_health,
+    check_redis_health,
+    recovery_lock,
+    repair_postgres_soft,
+    repair_redis_soft,
+)
 
 logger = logging.getLogger("relay.worker")
 
@@ -84,6 +93,139 @@ def verify_database_task(job_id: str) -> None:
             {
                 "job_id": job_id,
                 "task": "verify_database_task",
+                "status": "failed",
+                "updated_at": _utc_now(),
+                "error": str(exc),
+            },
+        )
+        raise
+
+
+@dramatiq.actor(max_retries=1, min_backoff=2000, max_backoff=5000)
+def health_check_task(job_id: str, deep: bool = False) -> None:
+    logger.info("Executing health_check_task for job_id=%s (deep=%s)", job_id, deep)
+    try:
+        pg = check_postgres_health(deep=deep)
+        rd = check_redis_health()
+        save_job_state(
+            job_id,
+            {
+                "job_id": job_id,
+                "task": "health_check_task",
+                "status": "completed",
+                "updated_at": _utc_now(),
+                "result": {
+                    "ok": bool(pg["ok"] and rd["ok"]),
+                    "postgres": pg,
+                    "redis": rd,
+                },
+            },
+        )
+    except Exception as exc:
+        logger.exception("health_check_task failed for job_id=%s", job_id)
+        save_job_state(
+            job_id,
+            {
+                "job_id": job_id,
+                "task": "health_check_task",
+                "status": "failed",
+                "updated_at": _utc_now(),
+                "error": str(exc),
+            },
+        )
+        raise
+
+
+@dramatiq.actor(max_retries=1, min_backoff=3000, max_backoff=10000)
+def backup_database_task(job_id: str) -> None:
+    logger.info("Executing backup_database_task for job_id=%s", job_id)
+    try:
+        with recovery_lock(timeout_seconds=60):
+            res = backup_postgres(kind="manual")
+        save_job_state(
+            job_id,
+            {
+                "job_id": job_id,
+                "task": "backup_database_task",
+                "status": "completed" if res.get("ok") else "failed",
+                "updated_at": _utc_now(),
+                "result": res,
+            },
+        )
+    except Exception as exc:
+        logger.exception("backup_database_task failed for job_id=%s", job_id)
+        save_job_state(
+            job_id,
+            {
+                "job_id": job_id,
+                "task": "backup_database_task",
+                "status": "failed",
+                "updated_at": _utc_now(),
+                "error": str(exc),
+            },
+        )
+        raise
+
+
+@dramatiq.actor(max_retries=1, min_backoff=3000, max_backoff=10000)
+def backup_redis_task(job_id: str) -> None:
+    logger.info("Executing backup_redis_task for job_id=%s", job_id)
+    try:
+        with recovery_lock(timeout_seconds=60):
+            res = backup_redis(kind="manual")
+        save_job_state(
+            job_id,
+            {
+                "job_id": job_id,
+                "task": "backup_redis_task",
+                "status": "completed" if res.get("ok") else "failed",
+                "updated_at": _utc_now(),
+                "result": res,
+            },
+        )
+    except Exception as exc:
+        logger.exception("backup_redis_task failed for job_id=%s", job_id)
+        save_job_state(
+            job_id,
+            {
+                "job_id": job_id,
+                "task": "backup_redis_task",
+                "status": "failed",
+                "updated_at": _utc_now(),
+                "error": str(exc),
+            },
+        )
+        raise
+
+
+@dramatiq.actor(max_retries=1, min_backoff=3000, max_backoff=10000)
+def auto_repair_task(job_id: str, target: str = "all") -> None:
+    logger.info("Executing auto_repair_task for job_id=%s (target=%s)", job_id, target)
+    try:
+        results: dict[str, Any] = {}
+        with recovery_lock(timeout_seconds=60):
+            if target in ("all", "postgres"):
+                results["postgres"] = repair_postgres_soft()
+            if target in ("all", "redis"):
+                results["redis"] = repair_redis_soft()
+        all_ok = all(item.get("ok", False) for item in results.values())
+        save_job_state(
+            job_id,
+            {
+                "job_id": job_id,
+                "task": "auto_repair_task",
+                "status": "completed" if all_ok else "failed",
+                "updated_at": _utc_now(),
+                "result": results,
+            },
+        )
+    except Exception as exc:
+        logger.exception("auto_repair_task failed for job_id=%s", job_id)
+        save_job_state(
+            job_id,
+            {
+                "job_id": job_id,
+                "task": "auto_repair_task",
                 "status": "failed",
                 "updated_at": _utc_now(),
                 "error": str(exc),

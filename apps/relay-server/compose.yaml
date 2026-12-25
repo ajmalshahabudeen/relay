@@ -7,6 +7,7 @@ networks:
 volumes:
   relay_postgres_data:
   relay_redis_data:
+  relay_backups:
 
 services:
   postgres:
@@ -40,14 +41,10 @@ services:
     restart: unless-stopped
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.docker}
-    command:
-      [
-        "sh",
-        "-c",
-        "exec redis-server --appendonly yes --save 60 1 --requirepass \"$$REDIS_PASSWORD\"",
-      ]
+    command: ["sh", "/usr/local/bin/redis-start.sh"]
     volumes:
       - relay_redis_data:/data
+      - ./redis-start.sh:/usr/local/bin/redis-start.sh:ro
     expose:
       - "6379"
     healthcheck:
@@ -103,6 +100,21 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-relay}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.docker}@postgres:5432/${POSTGRES_DB:-relay}
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.docker}@redis:6379/0
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:38490,http://127.0.0.1:38490}
+      OPS_API_TOKEN: ${OPS_API_TOKEN:?Set OPS_API_TOKEN in .env.docker}
+      BACKUP_DIR: /backups
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-1800}
+      BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
+      HEALTH_CHECK_INTERVAL_SECONDS: ${HEALTH_CHECK_INTERVAL_SECONDS:-30}
+      DEEP_CHECK_INTERVAL_SECONDS: ${DEEP_CHECK_INTERVAL_SECONDS:-300}
+      DB_FAILURE_THRESHOLD: ${DB_FAILURE_THRESHOLD:-3}
+      REDIS_FAILURE_THRESHOLD: ${REDIS_FAILURE_THRESHOLD:-3}
+      AUTO_REPAIR_ENABLED: ${AUTO_REPAIR_ENABLED:-true}
+      AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
+      AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
+      MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor}
+    volumes:
+      - relay_backups:/backups
     ports:
       - "${FASTAPI_PORT:-38491}:38491"
     healthcheck:
@@ -148,6 +160,11 @@ services:
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.docker}@redis:6379/0
       DRAMATIQ_PROCESSES: ${DRAMATIQ_PROCESSES:-1}
       DRAMATIQ_THREADS: ${DRAMATIQ_THREADS:-4}
+      BACKUP_DIR: /backups
+      BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor}
+    volumes:
+      - relay_backups:/backups
     healthcheck:
       test:
         [
@@ -160,6 +177,56 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+    networks:
+      - relay-net
+
+  health-monitor:
+    image: relay-server-backend:local
+    pull_policy: never
+    container_name: relay-server-health-monitor
+    restart: unless-stopped
+    stop_grace_period: 20s
+    command: ["python", "-m", "app.health_monitor"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      db-push:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-relay}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.docker}@postgres:5432/${POSTGRES_DB:-relay}
+      REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.docker}@redis:6379/0
+      BACKUP_DIR: /backups
+      BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-1800}
+      BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
+      HEALTH_CHECK_INTERVAL_SECONDS: ${HEALTH_CHECK_INTERVAL_SECONDS:-30}
+      DEEP_CHECK_INTERVAL_SECONDS: ${DEEP_CHECK_INTERVAL_SECONDS:-300}
+      DB_FAILURE_THRESHOLD: ${DB_FAILURE_THRESHOLD:-3}
+      REDIS_FAILURE_THRESHOLD: ${REDIS_FAILURE_THRESHOLD:-3}
+      AUTO_REPAIR_ENABLED: ${AUTO_REPAIR_ENABLED:-true}
+      AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
+      AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
+      MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor}
+    volumes:
+      - relay_backups:/backups
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import json, os, time; d=json.load(open('/backups/state/monitor_heartbeat.json')); max_age=max(120, int(os.getenv('HEALTH_CHECK_INTERVAL_SECONDS','30'))*4); assert time.time()-float(d['epoch'])<max_age",
+        ]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
     networks:
       - relay-net
 

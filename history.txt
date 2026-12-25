@@ -122,3 +122,29 @@
   - `bun run build --filter=relay-server` — passed (Next.js 16.5.3 Turbopack standalone output built all 5 routes).
   - Launched live via `apps/relay-server/start-relay-server.bat --no-pause` on Kiri (`kiri` context, engine 28.0.0): built `relay-server-backend:local` (62.7 MB), `relay-server-web:local` (102 MB), and `relay-server-migrator:local`; `postgres`, `redis`, `worker`, `api`, and `web` all healthy; `db-push` exited 0 and created all 9 Better Auth tables; verified ONLY `38490` and `38491` are published externally; verified `/`, `/api/health`, `/api/ready`, `/api/auth/get-session`, `/health`, `/ready`, and end-to-end Dramatiq job execution (`POST /jobs/ping` → `completed`).
   - `bash apps/relay-server/run-relay-server.sh --status` — exited 0 and confirmed all containers and endpoints.
+
+
+[2026-12-25]
+- Request: Add a Python DB & Redis health checker worker with auto-backup, auto-repair, and delete/restore backup recovery for PostgreSQL and Redis when errors occur.
+- Actions:
+  - Backend image (`apps/relay-server/backend/Dockerfile`): installed `postgresql-client-17` (via PGDG apt repo, auto-detecting Debian codename) and `redis-tools`, and pre-created `/backups/{postgres,redis,state}` (plus `corrupt/` subdirs) owned by non-root user `relay` (UID 10001).
+  - Config (`apps/relay-server/backend/app/config.py`): added `OPS_API_TOKEN` (fail-closed) and backup/monitor/circuit-breaker settings (`backup_dir`, `backup_interval_seconds`, `backup_retention_count`, `health_check_interval_seconds`, `deep_check_interval_seconds`, `db_failure_threshold`, `redis_failure_threshold`, `auto_repair_enabled`, `auto_restore_enabled`, `auto_repair_cooldown_seconds`, `max_repairs_per_hour`, `required_db_tables`).
+  - Recovery engine (`apps/relay-server/backend/app/recovery.py`): implemented `fcntl.flock` serialization, SHA-256 verification, atomic commits, backup rotation & quarantine of corrupt backups, Postgres 17 `pg_dump -Fc` / `pg_restore --list` / `REINDEX DATABASE` + `VACUUM ANALYZE` / maintenance-DB `DROP & CREATE DATABASE` + `pg_restore`, Redis 7 lossless binary `SCAN`+`PTTL`+`DUMP` gzip JSON snapshots / empty-scheduled-backup guard / `MEMORY PURGE` + `BGREWRITEAOF` + `BGSAVE` / `FLUSHALL SYNC` + `RESTORE ... REPLACE`, cooldown + hourly circuit breaker, and bounded JSONL audit log (`/backups/state/repair_events.jsonl`).
+  - Independent daemon (`apps/relay-server/backend/app/health_monitor.py`): runs `python -m app.health_monitor` independently of Redis so monitoring, backups, and auto-fix keep running even when Redis is down; writes atomic `/backups/state/monitor_status.json` and `/backups/state/monitor_heartbeat.json`.
+  - Dramatiq tasks (`apps/relay-server/backend/app/tasks.py`): added `health_check_task`, `backup_database_task`, `backup_redis_task`, and `auto_repair_task` sharing the same recovery lock.
+  - FastAPI ops API (`apps/relay-server/backend/app/main.py`): added `X-Ops-Token`-protected `GET /ops/health-monitor`, `POST /ops/health-check`, `GET /ops/backups`, `POST /ops/backups/run`, and `POST /ops/repair` (requiring `confirm=true` for destructive restore and strict basename validation against path traversal).
+  - Redis self-heal (`apps/relay-server/redis-start.sh`): validates Redis 7 manifest AOF (and legacy AOF) with `redis-check-aof`, saves forensic copy on corruption, and runs `redis-check-aof --fix` before starting `redis-server`.
+  - Compose & launchers: added `relay_backups` volume and internal-only `health-monitor` service in `compose.yaml` (+ `compose.dev.yaml`), mounted `redis-start.sh` read-only into `redis`, added `OPS_API_TOKEN` and monitor env vars to `.env.docker.example`, updated `run-relay-server.sh` and `scripts/start-relay-server.ps1` to auto-generate `OPS_API_TOKEN`, validate `redis-start.sh`, and monitor `health-monitor`.
+  - Updated `docs.md` in `apps/relay-server`, `apps/relay-server/backend`, `apps/relay-server/backend/app`, and `apps/relay-server/scripts`.
+- Verified:
+  - PowerShell AST parse, Python `py_compile`, and `bash -n` syntax checks passed.
+  - `bun run lint --filter=relay-server` and `bun run build --filter=relay-server` passed.
+  - Rebuilt & relaunched via `apps\relay-server\start-relay-server.bat --no-pause`: auto-generated `OPS_API_TOKEN` into existing `.env.docker`; all 7 services healthy (`db-push` exited 0); only `38490` and `38491` exposed externally; `pg_dump` 17.12 and `redis-check-aof` confirmed inside `relay-server-health-monitor`.
+  - Live recovery tests passed:
+    - Auth/safety guards: missing `X-Ops-Token` → `401`, restore without `confirm` → `400`, path traversal → rejected.
+    - Initial auto-backups created by `health-monitor` (`relay-pg-20261225T093718Z.dump`, `relay-redis-20261225T093719Z.json.gz`).
+    - Postgres backup → `DELETE` row → `DROP/CREATE DATABASE` + `pg_restore` restored `'ok-42'` and `GET http://127.0.0.1:38490/api/ready` returned `ready`.
+    - Redis backup → `DEL` key → `FLUSHALL SYNC` + `RESTORE ... REPLACE` restored `'hello-redis'` with TTL `3600s`.
+    - Soft repair (`REINDEX DATABASE` + `VACUUM ANALYZE`, `MEMORY PURGE`) succeeded.
+    - Dramatiq async `backup_database_task` completed (`relay-pg-20261225T093755Z.dump`).
+    - Synthetic test data removed and clean post-test backups taken.

@@ -49,7 +49,7 @@ Options:
 External ports (only Next.js and FastAPI are exposed):
   Next.js Web:  http://localhost:38490  (NEXTJS_PORT)
   FastAPI API:  http://localhost:38491  (FASTAPI_PORT)
-Internal-only services on relay-net: postgres, redis, worker
+Internal-only services on relay-net: postgres, redis, worker, health-monitor
 "@ | Write-Host
 }
 
@@ -191,7 +191,8 @@ function Ensure-EnvFile {
     $secretSpecs = @(
         @{ Key = "POSTGRES_PASSWORD"; Bytes = 24 },
         @{ Key = "REDIS_PASSWORD"; Bytes = 24 },
-        @{ Key = "BETTER_AUTH_SECRET"; Bytes = 32 }
+        @{ Key = "BETTER_AUTH_SECRET"; Bytes = 32 },
+        @{ Key = "OPS_API_TOKEN"; Bytes = 32 }
     )
 
     foreach ($spec in $secretSpecs) {
@@ -214,6 +215,7 @@ function Assert-RequiredFiles {
         $ComposeFile,
         (Join-Path $ScriptDir "Dockerfile.web"),
         (Join-Path $ScriptDir "backend\Dockerfile"),
+        (Join-Path $ScriptDir "redis-start.sh"),
         $EnvExample
     )
     if ($script:Mode -eq "dev") {
@@ -356,7 +358,7 @@ function Write-Diagnostics {
     $ErrorActionPreference = "Continue"
     try {
         Invoke-Compose @("ps", "-a") -AllowFailure | Out-Null
-        foreach ($svc in @("db-push", "postgres", "redis", "api", "worker", "web")) {
+        foreach ($svc in @("db-push", "postgres", "redis", "api", "worker", "health-monitor", "web")) {
             $cidResult = Invoke-DockerQuiet @(
                 "compose", "--project-name", $ProjectName,
                 "--env-file", $EnvFile, "-f", $ComposeFile,
@@ -433,7 +435,7 @@ try {
             }
 
             $StackStarted = $true
-            Write-Info "Starting Relay Server services (postgres, redis, db-push, api, worker, web)..."
+            Write-Info "Starting Relay Server services (postgres, redis, db-push, api, worker, health-monitor, web)..."
             Invoke-Compose @("up", "-d", "--remove-orphans") | Out-Null
 
             if (-not (Wait-HttpEndpoint -Label "FastAPI Health" -Url "http://127.0.0.1:$apiPort/health" -TimeoutSeconds 90)) {
@@ -459,7 +461,7 @@ try {
             Write-Host "  FastAPI API:   http://localhost:$apiPort"
             Write-Host "  API Docs:      http://localhost:$apiPort/docs"
             Write-Host "  API Ready:     http://localhost:$apiPort/ready"
-            Write-Host "  Internal-only: postgres:5432, redis:6379, worker (relay-net)"
+            Write-Host "  Internal-only: postgres:5432, redis:6379, worker, health-monitor (relay-net)"
             Write-Host "============================================================" -ForegroundColor White
             break
         }

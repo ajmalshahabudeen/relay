@@ -58,7 +58,7 @@ Options:
 External ports (only Next.js and FastAPI are exposed):
   Next.js Web:  http://localhost:38490  (NEXTJS_PORT)
   FastAPI API:  http://localhost:38491  (FASTAPI_PORT)
-Internal-only services on relay-net: postgres, redis, worker
+Internal-only services on relay-net: postgres, redis, worker, health-monitor
 EOF
 }
 
@@ -83,7 +83,7 @@ dump_diagnostics() {
   fi
   log_warn "Collecting Relay Server container diagnostics..."
   dc ps -a || true
-  for svc in db-push postgres redis api worker web; do
+  for svc in db-push postgres redis api worker health-monitor web; do
     local cid=""
     cid="$(dc ps -a -q "$svc" 2>/dev/null || true)"
     if [ -n "$cid" ]; then
@@ -203,7 +203,7 @@ ensure_env_file() {
   fi
 
   local updated=0
-  local pg_pw redis_pw auth_secret
+  local pg_pw redis_pw auth_secret ops_token
 
   pg_pw="$(get_env_value "POSTGRES_PASSWORD" "")"
   if [ -z "$pg_pw" ] || [[ "$pg_pw" == replace-with-* ]] || [[ "$pg_pw" == change-me-* ]]; then
@@ -223,6 +223,12 @@ ensure_env_file() {
     updated=1
   fi
 
+  ops_token="$(get_env_value "OPS_API_TOKEN" "")"
+  if [ -z "$ops_token" ] || [[ "$ops_token" == replace-with-* ]] || [[ "$ops_token" == change-me-* ]]; then
+    replace_env_value "OPS_API_TOKEN" "$(generate_hex_secret 32)"
+    updated=1
+  fi
+
   if [ "$updated" -eq 1 ]; then
     chmod 600 "$ENV_FILE" 2>/dev/null || true
     log_ok "Generated strong random secrets in ${ENV_FILE}"
@@ -236,6 +242,7 @@ check_required_files() {
     "$COMPOSE_FILE"
     "${SCRIPT_DIR}/Dockerfile.web"
     "${SCRIPT_DIR}/backend/Dockerfile"
+    "${SCRIPT_DIR}/redis-start.sh"
     "$ENV_EXAMPLE"
   )
   if [ "$MODE" = "dev" ]; then
@@ -448,7 +455,7 @@ main() {
   fi
 
   STACK_STARTED=1
-  log_info "Starting Relay Server services (postgres, redis, db-push, api, worker, web)..."
+  log_info "Starting Relay Server services (postgres, redis, db-push, api, worker, health-monitor, web)..."
   dc up -d --remove-orphans
 
   wait_for_http "FastAPI Health" "http://127.0.0.1:${api_port}/health" 90
@@ -465,7 +472,7 @@ main() {
   printf "  FastAPI API:   http://localhost:%s\n" "$api_port"
   printf "  API Docs:      http://localhost:%s/docs\n" "$api_port"
   printf "  API Ready:     http://localhost:%s/ready\n" "$api_port"
-  printf "  Internal-only: postgres:5432, redis:6379, worker (relay-net)\n"
+  printf "  Internal-only: postgres:5432, redis:6379, worker, health-monitor (relay-net)\n"
   printf "%b============================================================%b\n" "$C_BOLD" "$C_RESET"
 }
 

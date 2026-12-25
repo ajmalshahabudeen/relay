@@ -43,6 +43,25 @@ class Settings(BaseSettings):
     allowed_origins: str = "http://localhost:38490,http://127.0.0.1:38490"
     dramatiq_job_ttl_seconds: int = 3600
 
+    # Protected /ops/* API token (fail-closed when empty)
+    ops_api_token: str = ""
+
+    # Health monitor, automated backup, and self-healing recovery settings
+    backup_dir: str = "/backups"
+    backup_interval_seconds: int = 1800
+    backup_retention_count: int = 10
+    health_check_interval_seconds: int = 30
+    deep_check_interval_seconds: int = 300
+    db_failure_threshold: int = 3
+    redis_failure_threshold: int = 3
+    auto_repair_enabled: bool = True
+    auto_restore_enabled: bool = True
+    auto_repair_cooldown_seconds: int = 300
+    max_repairs_per_hour: int = 3
+    required_db_tables: str = (
+        "user,session,account,verification,passkey,organization,member,invitation,twoFactor"
+    )
+
     @property
     def psycopg_database_url(self) -> str:
         return normalize_postgres_url(self.database_url)
@@ -53,6 +72,14 @@ class Settings(BaseSettings):
             origin.strip()
             for origin in self.allowed_origins.split(",")
             if origin.strip()
+        ]
+
+    @property
+    def required_tables(self) -> list[str]:
+        return [
+            name.strip()
+            for name in self.required_db_tables.split(",")
+            if name.strip()
         ]
 
 

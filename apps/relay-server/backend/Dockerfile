@@ -16,8 +16,21 @@ RUN python -m pip install --prefix=/install -r requirements.txt
 
 FROM base AS runtime
 
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg redis-tools \
+    && install -d /usr/share/postgresql-common/pgdg \
+    && curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc \
+    && . /etc/os-release \
+    && echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends postgresql-client-17 \
+    && pg_dump --version \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN groupadd --system --gid 10001 relay \
-    && useradd --system --uid 10001 --gid relay --no-create-home relay
+    && useradd --system --uid 10001 --gid relay --no-create-home relay \
+    && mkdir -p /backups/postgres/corrupt /backups/redis/corrupt /backups/state \
+    && chown -R relay:relay /backups
 
 COPY --from=builder /install /usr/local
 COPY --chown=relay:relay app ./app
