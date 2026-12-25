@@ -6,3 +6,19 @@
   - Created `apps/web/app/docs.md` (did not previously exist) documenting the files in `apps/web/app`.
   - Ran `bun run lint --filter=web && bun run build --filter=web` — both passed (exit code 0; `@workspace/ui:lint`, `web:lint`, and `web:build` all succeeded).
   - Created `history.txt` (did not previously exist) to track conversation history.
+
+[2026-12-25]
+- Request: Use the uploaded Relay logo (`apps/relay/logo.png`, 2000×2000 lime `#A5FB2A` squircle with dark `#0E0F13` R-envelope mark on transparent background) as the logo image for the Expo app in `apps/relay`.
+- Actions:
+  - Verified `apps/relay/logo.png` is byte-for-byte identical to the uploaded image and checked Expo SDK 58 app icon/adaptive icon/splash screen docs via `bunx @expo/agent-cli docs:search`.
+  - Generated crisp Relay PNG assets in `apps/relay/assets/images/` from `logo.png` (unmixing the dark `#0E0F13` mark from the `#A5FB2A` lime background): `icon.png` (1024×1024 full-bleed opaque RGB), `android-icon-foreground.png` (1024×1024 RGBA within the 66dp/108dp safe zone, 432px wide, ~32px margin), `android-icon-monochrome.png` (1024×1024 RGBA aligned with foreground), `splash-icon.png` (1024×1024 RGBA centered mark, 920px wide), `favicon.png` (48×48 RGBA cropped lime badge), and `logo-glow.png` (604×604 RGBA recolored to `#A5FB2A` keeping original alpha profile).
+  - Visually inspected generated assets and iOS squircle / Android circle / splash previews.
+  - Updated `apps/relay/app.json` to remove `ios.icon` (so iOS uses top-level `./assets/images/icon.png`), set `android.adaptiveIcon.backgroundColor` to `#A5FB2A` (removing `backgroundImage`), and set `expo-splash-screen` to `backgroundColor: "#A5FB2A"` and `imageWidth: 96`.
+  - Updated `apps/relay/src/components/animated-icon.tsx`, `animated-icon.web.tsx`, and `animated-icon.module.css` to render `@/assets/images/splash-icon.png` (96×96) on `#A5FB2A`.
+  - Created `apps/relay/docs.md`, `apps/relay/assets/docs.md`, and `apps/relay/src/components/docs.md`.
+  - Verified:
+    - `bunx expo config --type public` — exit 0.
+    - `bunx expo export --platform web` (to scratch dir) — exit 0, bundled `splash-icon.png`, `logo-glow.png`, `animated-icon.module.css`, and `favicon.ico`.
+    - `bun run build --filter=relay` — exit 0 (no `build` task defined in `apps/relay/package.json`).
+    - `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
+    - `bunx @expo/agent-cli typecheck` — exit 1 (did not detect Windows `tsc.exe` shim); ran `bunx tsc --noEmit` directly — exit 2 with 2 pre-existing CSS declaration errors (`./animated-icon.module.css` and `@/global.css`).
