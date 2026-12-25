@@ -56,18 +56,18 @@ export function ForgetPasswordEmail({
 }
 
 const main = {
-  backgroundColor: "#0d0f14",
+  backgroundColor: "#000000",
   fontFamily:
     '-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif',
-  padding: "40px 0",
+  padding: "40px 16px",
 }
 
 const container = {
-  backgroundColor: "#171923",
-  border: "1px solid #232735",
-  borderRadius: "16px",
+  backgroundColor: "#0c0c0e",
+  border: "1px solid #26262b",
+  borderRadius: "24px",
   margin: "0 auto",
-  padding: "40px 30px",
+  padding: "40px 32px",
   maxWidth: "560px",
 }
 
@@ -93,19 +93,19 @@ const btnContainer = {
 }
 
 const button = {
-  backgroundColor: "#2be275",
-  borderRadius: "12px",
-  color: "#0d0f14",
+  backgroundColor: "#a5fb2a",
+  borderRadius: "9999px",
+  color: "#0e0f13",
   fontSize: "14px",
   fontWeight: "700",
   textDecoration: "none",
   textAlign: "center" as const,
   display: "inline-block",
-  padding: "12px 24px",
+  padding: "12px 28px",
 }
 
 const link = {
-  color: "#2be275",
+  color: "#a5fb2a",
   textDecoration: "underline",
 }
 

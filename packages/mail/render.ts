@@ -2,6 +2,7 @@ import React from "react";
 import { CommunicationEmail, type CommunicationEmailProps } from "./templates/communication";
 import { ForgetPasswordEmail } from "./templates/forget-password";
 import { OrgInviteEmail } from "./templates/org-invite";
+import { OtpCodeEmail, type OtpEmailProps } from "./templates/otp-code";
 import { WorkspaceInviteEmail } from "./templates/workspace-invite";
 
 const DOCTYPE = '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">\n';
@@ -16,6 +17,10 @@ export async function renderForgetPasswordEmail(name: string, resetLink: string)
   return renderEmail(React.createElement(ForgetPasswordEmail, { name, resetLink }));
 }
 
+export async function renderOtpEmail(props: OtpEmailProps) {
+  return renderEmail(React.createElement(OtpCodeEmail, props));
+}
+
 export async function renderOrgInviteEmail(orgName: string, inviterName: string, inviteLink: string) {
   return renderEmail(React.createElement(OrgInviteEmail, { orgName, inviterName, inviteLink }));
 }
@@ -28,4 +33,4 @@ export async function renderCommunicationEmail(props: CommunicationEmailProps) {
   return renderEmail(React.createElement(CommunicationEmail, props));
 }
 
-export type { CommunicationEmailProps };
+export type { CommunicationEmailProps, OtpEmailProps };

@@ -35,7 +35,12 @@ services:
       WATCHPACK_POLLING: "true"
     volumes:
       - ./app:/app/apps/relay-server/app
+      - ./components:/app/apps/relay-server/components
+      - ./lib:/app/apps/relay-server/lib
       - ./public:/app/apps/relay-server/public
+      - ./proxy.ts:/app/apps/relay-server/proxy.ts
+      - ./postcss.config.mjs:/app/apps/relay-server/postcss.config.mjs
+      - ./components.json:/app/apps/relay-server/components.json
       - ./next.config.ts:/app/apps/relay-server/next.config.ts
       - ../../packages/auth:/app/packages/auth
       - ../../packages/db/index.ts:/app/packages/db/index.ts

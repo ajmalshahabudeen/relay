@@ -1,0 +1,82 @@
+/* Relay Server theme overrides — locked pure-black canvas matching apps/web */
+
+:root,
+.dark {
+  --background: #000000;
+  --foreground: oklch(0.975 0.002 106.424);
+  --card: #0c0c0e;
+  --card-foreground: oklch(0.975 0.002 106.424);
+  --popover: #111114;
+  --popover-foreground: oklch(0.975 0.002 106.424);
+  /* Exact Relay logo lime (#A5FB2A) paired with deep obsidian ink (#0E0F13) — 15.8:1 contrast */
+  --primary: #a5fb2a;
+  --primary-foreground: #0e0f13;
+  --secondary: #17171b;
+  --secondary-foreground: oklch(0.96 0.002 106.424);
+  --muted: #141417;
+  --muted-foreground: oklch(0.715 0.008 60);
+  --accent: #1c1c21;
+  --accent-foreground: oklch(0.975 0.002 106.424);
+  --border: rgb(255 255 255 / 10%);
+  --input: rgb(255 255 255 / 14%);
+  --ring: #a5fb2a;
+  --sidebar: #070709;
+  --sidebar-foreground: oklch(0.975 0.002 106.424);
+  --sidebar-primary: #a5fb2a;
+  --sidebar-primary-foreground: #0e0f13;
+  --sidebar-accent: #16161a;
+  --sidebar-accent-foreground: oklch(0.975 0.002 106.424);
+  --sidebar-border: rgb(255 255 255 / 10%);
+  --sidebar-ring: #a5fb2a;
+}
+
+@layer base {
+  html {
+    background-color: #000000;
+    color-scheme: dark;
+    overflow-x: clip;
+  }
+
+  body {
+    background-color: #000000;
+    color: var(--foreground);
+    overflow-x: clip;
+  }
+
+  ::selection {
+    background-color: #a5fb2a;
+    color: #0e0f13;
+  }
+}
+
+/* Hollow monumental display lettering matching apps/web */
+.relay-outline-text {
+  color: transparent;
+  -webkit-text-stroke: 1.5px rgb(165 251 42 / 32%);
+}
+
+@media (min-width: 768px) {
+  .relay-outline-text {
+    -webkit-text-stroke: 2px rgb(165 251 42 / 38%);
+  }
+}
+
+/* Deliberate translucent dark glass strictly for floating/overlapping layers.
+   Keep -webkit-backdrop-filter BEFORE backdrop-filter so LightningCSS retains both. */
+.relay-glass {
+  background-color: rgb(8 8 10 / 68%);
+  -webkit-backdrop-filter: blur(28px) saturate(145%);
+  backdrop-filter: blur(28px) saturate(145%);
+}
+
+.relay-glass-subtle {
+  background-color: rgb(10 10 13 / 56%);
+  -webkit-backdrop-filter: blur(24px) saturate(135%);
+  backdrop-filter: blur(24px) saturate(135%);
+}
+
+.relay-glass-deep {
+  background-color: rgb(6 6 8 / 78%);
+  -webkit-backdrop-filter: blur(32px) saturate(150%);
+  backdrop-filter: blur(32px) saturate(150%);
+}

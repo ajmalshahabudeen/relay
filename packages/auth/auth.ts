@@ -1,5 +1,7 @@
+import { timingSafeEqual } from "node:crypto"
 import { prisma } from "@workspace/db"
 import { sendEmail } from "@workspace/mail"
+import { renderForgetPasswordEmail, renderOtpEmail } from "@workspace/mail/render"
 import { expo } from "@better-auth/expo"
 import { passkey } from "@better-auth/passkey"
 import { betterAuth } from "better-auth"
@@ -21,9 +23,31 @@ import {
   username,
 } from "better-auth/plugins"
 
-const hasGoogleOAuth =
-  Boolean(process.env.GOOGLE_CLIENT_ID?.trim()) &&
-  Boolean(process.env.GOOGLE_CLIENT_SECRET?.trim())
+const BOOTSTRAP_LOCK_KEY = BigInt("7429183042")
+
+function safeTokenEquals(provided: string, expected: string): boolean {
+  const a = Buffer.from(provided, "utf8")
+  const b = Buffer.from(expected, "utf8")
+  if (a.length !== b.length) return false
+  return timingSafeEqual(a, b)
+}
+
+function isValidSetupToken(headers?: Headers | null): boolean {
+  const expected = process.env.ADMIN_SETUP_TOKEN?.trim()
+  if (!expected) return true
+  const provided = headers?.get("x-relay-setup-token")?.trim() ?? ""
+  if (!provided) return false
+  return safeTokenEquals(provided, expected)
+}
+
+function hasGoogleOAuthConfigured(): boolean {
+  return (
+    Boolean(process.env.GOOGLE_CLIENT_ID?.trim()) &&
+    Boolean(process.env.GOOGLE_CLIENT_SECRET?.trim())
+  )
+}
+
+const hasGoogleOAuth = hasGoogleOAuthConfigured()
 
 const adminPort = process.env.PORT || process.env.ADMIN_PORT || "38490"
 const adminUrl = process.env.BETTER_AUTH_URL?.trim()
@@ -113,6 +137,51 @@ export const auth = betterAuth({
     enabled: true,
     // Keep autoSignIn off so subsequent non-first admin web sign-ups stay pending approval.
     autoSignIn: false,
+    minPasswordLength: 8,
+    maxPasswordLength: 128,
+    resetPasswordTokenExpiresIn: 60 * 15,
+    revokeSessionsOnPasswordReset: true,
+    async sendResetPassword({ user, url }, request) {
+      const dbUser = await prisma.user.findUnique({
+        where: { id: user.id },
+        select: { role: true, banned: true, name: true },
+      })
+      if (!dbUser || dbUser.banned) {
+        return
+      }
+      const isMobile = hasMobileHeaders(request?.headers)
+      if (!isMobile && dbUser.role !== "admin") {
+        return
+      }
+      try {
+        const html = await renderForgetPasswordEmail(
+          dbUser.name || user.name || "Administrator",
+          url
+        )
+        await sendEmail({
+          to: user.email,
+          subject: "Relay - Password Reset Request",
+          html,
+          text: `Reset your Relay password using this link (expires in 15 minutes): ${url}`,
+        })
+      } catch (err) {
+        console.error("[auth] Failed to send password reset email:", err)
+      }
+    },
+  },
+  rateLimit: {
+    enabled: true,
+    window: 60,
+    max: 60,
+    customRules: {
+      "/sign-in/email": { window: 60, max: 10 },
+      "/sign-up/email": { window: 60, max: 5 },
+      "/request-password-reset": { window: 60, max: 5 },
+      "/reset-password": { window: 60, max: 5 },
+      "/two-factor/verify-otp": { window: 60, max: 5 },
+      "/two-factor/verify-totp": { window: 60, max: 5 },
+      "/email-otp/send-verification-otp": { window: 60, max: 5 },
+    },
   },
   ...(hasGoogleOAuth
     ? {
@@ -152,6 +221,24 @@ export const auth = betterAuth({
 
           const existingUsers = await prisma.user.count()
           if (existingUsers === 0) {
+            // Only explicit email/password setup can claim the first admin account.
+            // Web OAuth callbacks and OTP flows remain fail-closed even on an empty DB.
+            if (ctx?.path !== "/sign-up/email") {
+              return {
+                data: {
+                  ...user,
+                  role: "user",
+                  banned: true,
+                  banReason: "Pending admin approval",
+                  emailVerified: false,
+                },
+              }
+            }
+            if (!isValidSetupToken(ctx?.headers)) {
+              throw new APIError("FORBIDDEN", {
+                message: "Invalid or missing administrator setup token.",
+              })
+            }
             return {
               data: {
                 ...user,
@@ -169,8 +256,38 @@ export const auth = betterAuth({
               role: "user",
               banned: true,
               banReason: "Pending admin approval",
+              emailVerified: false,
             },
           }
+        },
+        after: async (user, ctx) => {
+          if (ctx?.path?.startsWith("/admin/") || user.role !== "admin") {
+            return
+          }
+          // Serialize concurrent first-user sign-ups across processes via PostgreSQL advisory lock.
+          await prisma.$transaction(async (tx) => {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(${BOOTSTRAP_LOCK_KEY})`
+            const earliestUsers = await tx.user.findMany({
+              orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+              take: 1,
+              select: { id: true },
+            })
+            const earliest = earliestUsers[0]
+            if (!earliest || earliest.id !== user.id) {
+              await tx.user.update({
+                where: { id: user.id },
+                data: {
+                  role: "user",
+                  banned: true,
+                  banReason: "Pending admin approval",
+                  emailVerified: false,
+                },
+              })
+              await tx.session.deleteMany({
+                where: { userId: user.id },
+              })
+            }
+          })
         },
       },
     },
@@ -217,23 +334,16 @@ export const auth = betterAuth({
     twoFactor({
       otpOptions: {
         async sendOTP({ user, otp }) {
+          const html = await renderOtpEmail({
+            title: "Two-Factor Verification",
+            purpose: "complete your Relay sign-in",
+            otp,
+            expiresMinutes: 5,
+          })
           await sendEmail({
             to: user.email,
             subject: "Relay - Two-Factor Security Code",
-            html: `
-              <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #0b0c10; color: #e0e6ed; padding: 40px 20px; max-width: 520px; margin: 0 auto; border-radius: 16px; border: 1px solid #1f2833;">
-                <div style="text-align: center; margin-bottom: 28px;">
-                  <h1 style="color: #ffffff; font-size: 22px; font-weight: 700; margin: 0 0 8px 0; letter-spacing: 0.5px;">Two-Factor Verification</h1>
-                  <p style="color: #94a3b8; font-size: 14px; margin: 0;">Use the one-time security code below to complete your login:</p>
-                </div>
-                <div style="background: linear-gradient(135deg, #12141a, #1a1d26); border: 1px solid #2a3142; border-radius: 12px; padding: 24px; text-align: center; margin: 24px 0;">
-                  <span style="font-size: 34px; font-weight: 800; letter-spacing: 10px; color: #ffffff; font-family: monospace;">${otp}</span>
-                </div>
-                <p style="color: #64748b; font-size: 12px; text-align: center; margin: 20px 0 0 0;">
-                  This code expires in 5 minutes. Never share this code with anyone.
-                </p>
-              </div>
-            `,
+            html,
             text: `Your Relay two-factor authentication code is: ${otp}. It will expire in 5 minutes.`,
           })
         },
@@ -242,6 +352,7 @@ export const auth = betterAuth({
     lastLoginMethod(),
     haveIBeenPwned(),
     emailOTP({
+      disableSignUp: true,
       async sendVerificationOTP({ email, otp, type }) {
         let subject = "Relay - Verification Code"
         let title = "Your Verification Code"
@@ -260,23 +371,16 @@ export const auth = betterAuth({
           purpose = "reset your password"
         }
 
+        const html = await renderOtpEmail({
+          title,
+          purpose,
+          otp,
+          expiresMinutes: 5,
+        })
         await sendEmail({
           to: email,
           subject,
-          html: `
-            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #0b0c10; color: #e0e6ed; padding: 40px 20px; max-width: 520px; margin: 0 auto; border-radius: 16px; border: 1px solid #1f2833;">
-              <div style="text-align: center; margin-bottom: 28px;">
-                <h1 style="color: #ffffff; font-size: 22px; font-weight: 700; margin: 0 0 8px 0; letter-spacing: 0.5px;">${title}</h1>
-                <p style="color: #94a3b8; font-size: 14px; margin: 0;">Use the single-use OTP below to ${purpose}:</p>
-              </div>
-              <div style="background: linear-gradient(135deg, #12141a, #1a1d26); border: 1px solid #2a3142; border-radius: 12px; padding: 24px; text-align: center; margin: 24px 0;">
-                <span style="font-size: 34px; font-weight: 800; letter-spacing: 10px; color: #ffffff; font-family: monospace;">${otp}</span>
-              </div>
-              <p style="color: #64748b; font-size: 12px; text-align: center; margin: 20px 0 0 0;">
-                This code expires in 5 minutes. If you did not request this code, please safely ignore this email.
-              </p>
-            </div>
-          `,
+          html,
           text: `Your Relay verification code is: ${otp}. It will expire in 5 minutes.`,
         })
       },

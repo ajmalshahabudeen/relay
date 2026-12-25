@@ -81,7 +81,7 @@ test("mobile registration creates normal active users and admin panel blocks non
       },
     })
 
-    // Web first-user sign-up still grants admin role.
+    // Web first-user email sign-up still grants admin role.
     const adminUserResult = await userCreateHook!(
       { name: "Admin", email: "admin@example.com" } as never,
       {
@@ -99,6 +99,152 @@ test("mobile registration creates normal active users and admin panel blocks non
         emailVerified: true,
       },
     })
+
+    // Web OAuth callback on an empty DB must stay fail-closed (pending approval, non-admin).
+    const oauthUserResult = await userCreateHook!(
+      { name: "Stranger", email: "stranger@example.com" } as never,
+      {
+        path: "/callback/google",
+        headers: new Headers({ origin: "http://localhost:38490" }),
+      } as never
+    )
+    expect(oauthUserResult).toEqual({
+      data: {
+        name: "Stranger",
+        email: "stranger@example.com",
+        role: "user",
+        banned: true,
+        banReason: "Pending admin approval",
+        emailVerified: false,
+      },
+    })
+
+    // Non-signup paths (e.g. OTP) must also stay fail-closed on an empty DB.
+    const otpUserResult = await userCreateHook!(
+      { name: "OtpUser", email: "otp@example.com" } as never,
+      {
+        path: "/sign-in/email-otp",
+        headers: new Headers({ origin: "http://localhost:38490" }),
+      } as never
+    )
+    expect(otpUserResult).toEqual({
+      data: {
+        name: "OtpUser",
+        email: "otp@example.com",
+        role: "user",
+        banned: true,
+        banReason: "Pending admin approval",
+        emailVerified: false,
+      },
+    })
+
+    // Optional ADMIN_SETUP_TOKEN must match when configured.
+    const prevSetupToken = process.env.ADMIN_SETUP_TOKEN
+    process.env.ADMIN_SETUP_TOKEN = "secret-bootstrap-token-123"
+    try {
+      await expect(
+        userCreateHook!(
+          { name: "Admin", email: "admin@example.com" } as never,
+          {
+            path: "/sign-up/email",
+            headers: new Headers({ origin: "http://localhost:38490" }),
+          } as never
+        )
+      ).rejects.toThrow("Invalid or missing administrator setup token.")
+
+      const validTokenResult = await userCreateHook!(
+        { name: "Admin", email: "admin@example.com" } as never,
+        {
+          path: "/sign-up/email",
+          headers: new Headers({
+            origin: "http://localhost:38490",
+            "x-relay-setup-token": "secret-bootstrap-token-123",
+          }),
+        } as never
+      )
+      expect(validTokenResult).toEqual({
+        data: {
+          name: "Admin",
+          email: "admin@example.com",
+          role: "admin",
+          banned: false,
+          banReason: null,
+          emailVerified: true,
+        },
+      })
+    } finally {
+      if (prevSetupToken === undefined) delete process.env.ADMIN_SETUP_TOKEN
+      else process.env.ADMIN_SETUP_TOKEN = prevSetupToken
+    }
+
+    // Subsequent web sign-up after a user exists is always pending approval.
+    ;(prisma.user as unknown as { count: () => Promise<number> }).count =
+      async () => 1
+    const secondUserResult = await userCreateHook!(
+      { name: "Second", email: "second@example.com" } as never,
+      {
+        path: "/sign-up/email",
+        headers: new Headers({ origin: "http://localhost:38490" }),
+      } as never
+    )
+    expect(secondUserResult).toEqual({
+      data: {
+        name: "Second",
+        email: "second@example.com",
+        role: "user",
+        banned: true,
+        banReason: "Pending admin approval",
+        emailVerified: false,
+      },
+    })
+
+    // Atomic after-hook demotes a racing duplicate admin if an earlier user exists.
+    const userCreateAfterHook = auth.options.databaseHooks?.user?.create?.after
+    expect(userCreateAfterHook).toBeDefined()
+    const origTransaction = prisma.$transaction
+    let updatedArgs: unknown = null
+    let deletedSessionsArgs: unknown = null
+    try {
+      ;(
+        prisma as unknown as {
+          $transaction: (fn: (tx: unknown) => Promise<unknown>) => Promise<unknown>
+        }
+      ).$transaction = async (fn) =>
+        fn({
+          $executeRaw: async () => 1,
+          user: {
+            findMany: async () => [{ id: "first-user" }],
+            update: async (args: unknown) => {
+              updatedArgs = args
+              return args
+            },
+          },
+          session: {
+            deleteMany: async (args: unknown) => {
+              deletedSessionsArgs = args
+              return { count: 0 }
+            },
+          },
+        })
+      await userCreateAfterHook!(
+        { id: "raced-user", role: "admin" } as never,
+        { path: "/sign-up/email" } as never
+      )
+      expect(updatedArgs).toEqual({
+        where: { id: "raced-user" },
+        data: {
+          role: "user",
+          banned: true,
+          banReason: "Pending admin approval",
+          emailVerified: false,
+        },
+      })
+      expect(deletedSessionsArgs).toEqual({
+        where: { userId: "raced-user" },
+      })
+    } finally {
+      prisma.$transaction = origTransaction
+    }
 
     const sessionCreateHook =
       auth.options.databaseHooks?.session?.create?.before
