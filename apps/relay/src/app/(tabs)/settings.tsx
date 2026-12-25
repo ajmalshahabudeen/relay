@@ -41,6 +41,7 @@ import { InviteMatrix } from '@/components/qr-matrix';
 import { SignalDiagnosticsOverlay, SignalPill } from '@/components/signal-pill';
 import { BottomTabInset, Brand, Fonts, Radii } from '@/constants/theme';
 import { relayDb } from '@/db/database';
+import { hapticSelection } from '@/lib/haptics';
 import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
@@ -186,9 +187,7 @@ export default function SettingsScreen() {
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                   onPress={() => {
-                    if (Platform.OS !== 'web') {
-                      void Haptics.selectionAsync().catch(() => {});
-                    }
+                    hapticSelection();
                     setMode(id);
                   }}
                   style={[
@@ -316,6 +315,24 @@ export default function SettingsScreen() {
         {/* NOTIFICATIONS & ACCESSIBILITY */}
         <Text style={[styles.section, { color: palette.textMuted }]}>NOTIFICATIONS &amp; ACCESSIBILITY</Text>
         <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, gap: 14 }]}>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>Haptic feedback</Text>
+              <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                Gentle vibration on taps, tabs, and actions
+              </Text>
+            </View>
+            <Switch
+              value={prefs.hapticsEnabled ?? true}
+              onValueChange={(v) => {
+                void updatePrefs({ hapticsEnabled: v });
+                if (v && Platform.OS !== 'web') {
+                  void Haptics.selectionAsync().catch(() => {});
+                }
+              }}
+              trackColor={{ true: Brand.lime }}
+            />
+          </View>
           <View style={styles.switchRow}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.cardTitle, { color: palette.text }]}>In-app alerts</Text>

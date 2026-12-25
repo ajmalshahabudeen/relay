@@ -300,3 +300,14 @@
   - `bun run lint --filter=relay-server` — 2/2 passed (0 errors).
   - `bun run build --filter=relay-server` & `bun --cwd apps/relay-server run typecheck` — passed (all 47 routes + Proxy).
   - Rebuilding & restarting `relay-server-web` container to serve `/api/client/check-availability` live on port `38490`.
+
+
+[2026-12-25]
+- Request: Three UI polish improvements in `apps/relay`: (1) add a haptic feedback toggle in Settings (default `ON`), (2) remove header border/pill UI and render header contents plainly without background with adjusted content spacing below, and (3) fix overly bouncy/jumping animations on centered popup dialogs.
+- Actions:
+  - Added `hapticsEnabled` (default `true`) to `NotificationPrefs` (`src/types/relay.ts`) and `DEFAULT_PREFS` (`src/providers/relay-provider.tsx`), created `src/lib/haptics.ts` (`setHapticsEnabled`, `hapticSelection`, `hapticImpact`, `hapticSuccess`, `hapticError`), routed haptics in `(tabs)/_layout.tsx`, `(tabs)/chats.tsx`, `(tabs)/settings.tsx`, `chat/[id].tsx`, and `welcome.tsx` through it, and added the **Haptic feedback** switch in `(tabs)/settings.tsx`.
+  - Removed bordered/glass pill headers on `(tabs)/chats.tsx`, `chat/[id].tsx`, and `welcome.tsx` (`topBar` back button and server address pill), placing header contents plainly on the canvas above content with clean balanced spacing (matching `Status`, `Calls`, and `Settings`).
+  - Replaced `ZoomIn.duration(200).springify().damping(20)` on `src/components/blurred-overlay.tsx` with calm cubic ease-out `Keyframe` transitions (`scale: 0.96 → 1`, `translateY: 6 → 0`, fade `0 → 1`, zero spring bounce).
+  - Updated `src/components/docs.md`, `src/lib/docs.md`, and `src/app/docs.md`.
+- Verified:
+  - `apps/relay` `bunx tsc --noEmit` — passed (exit 0).

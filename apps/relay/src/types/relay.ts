@@ -202,6 +202,7 @@ export type ServiceProbeState = {
 
 export type NotificationPrefs = {
   inAppAlerts: boolean;
+  hapticsEnabled: boolean;
   genericPreviewOnly: boolean;
   mentionOnlyGroups: boolean;
   quietHoursEnabled: boolean;

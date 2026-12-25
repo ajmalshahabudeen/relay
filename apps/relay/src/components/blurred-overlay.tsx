@@ -1,13 +1,38 @@
 import { BlurView } from 'expo-blur';
 import type { ComponentRef, ReactNode, RefObject } from 'react';
 import { Platform, Pressable, StyleSheet, View } from 'react-native';
-import Animated, { FadeIn, FadeOut, ZoomIn, ZoomOut } from 'react-native-reanimated';
+import Animated, { Easing, FadeIn, FadeOut, Keyframe } from 'react-native-reanimated';
 
 import { useRelayTheme } from '@/providers/theme-provider';
 
+const CARD_ENTER = new Keyframe({
+  0: {
+    opacity: 0,
+    transform: [{ scale: 0.96 }, { translateY: 6 }],
+  },
+  100: {
+    opacity: 1,
+    transform: [{ scale: 1 }, { translateY: 0 }],
+    easing: Easing.out(Easing.cubic),
+  },
+});
+
+const CARD_EXIT = new Keyframe({
+  0: {
+    opacity: 1,
+    transform: [{ scale: 1 }, { translateY: 0 }],
+  },
+  100: {
+    opacity: 0,
+    transform: [{ scale: 0.97 }, { translateY: 4 }],
+    easing: Easing.in(Easing.cubic),
+  },
+});
+
 /**
  * In-window blurred overlay backdrop so Android 12+ BlurView can genuinely blur
- * the underlying BlurTargetView (unlike a separate native Modal window).
+ * the underlying BlurTargetView (unlike a separate native Modal window),
+ * with a calm fade + micro-scale animation (no spring bounce).
  */
 export function BlurredOverlay({
   visible,
@@ -30,8 +55,8 @@ export function BlurredOverlay({
 
   return (
     <Animated.View
-      entering={FadeIn.duration(180)}
-      exiting={FadeOut.duration(140)}
+      entering={FadeIn.duration(160).easing(Easing.out(Easing.cubic))}
+      exiting={FadeOut.duration(120)}
       style={styles.root}>
       {Platform.OS === 'web' ? (
         <View
@@ -71,8 +96,8 @@ export function BlurredOverlay({
 
       <Pressable style={styles.dismissLayer} onPress={onClose}>
         <Animated.View
-          entering={ZoomIn.duration(200).springify().damping(20)}
-          exiting={ZoomOut.duration(140)}
+          entering={CARD_ENTER.duration(180)}
+          exiting={CARD_EXIT.duration(120)}
           style={[styles.cardWrap, { maxWidth }]}>
           <Pressable onPress={(e) => e.stopPropagation()}>{children}</Pressable>
         </Animated.View>

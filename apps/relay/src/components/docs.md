@@ -5,7 +5,7 @@ Shared UI components for the Relay Expo app.
 ## Files
 
 - `glass-surface.tsx` — Reusable transparent + backdrop-blur overlay component (`expo-blur` `BlurView` tuned with `blurReductionFactor={2}`, higher intensity/balanced tint across iOS, Web, and Android 12+ when `blurTarget` is supplied, plus rich frosted fallback when no Android target is active). Updated on 2026-12-25.
-- `blurred-overlay.tsx` — In-window blurred overlay backdrop component (`BlurView` + animated spring card) so Android 12+ genuinely blurs the underlying `BlurTargetView` behind popup menus and sheets instead of opening a separate native `Modal` window. Created on 2026-12-25.
+- `blurred-overlay.tsx` — In-window blurred overlay backdrop component (`BlurView` + calm fade and `0.96 → 1` cubic ease-out `Keyframe` animation with no bounce) so Android 12+ genuinely blurs the underlying `BlurTargetView` behind popup menus and sheets. Updated on 2026-12-25.
 - `relay-logo.tsx` — `RelayLogoBadge` (animated glowing `#A5FB2A` squircle mark) and `RelayWatermark` (monumental ambient `RELAY` backdrop matching `apps/web`). Created on 2026-12-25.
 - `avatar.tsx` — `RelayAvatar` with image/initials, self-chat bookmark badge, group icon badge, and lime online dot. Created on 2026-12-25.
 - `message-ticks.tsx` — WhatsApp-style delivery status indicators (`pending`, `sent`, `delivered`, `read`, `failed`). Created on 2026-12-25.

@@ -12,6 +12,7 @@ import {
 import { relayDb } from '@/db/database';
 import { deriveWsBaseUrl, extractAuthToken, relayFetch } from '@/lib/api-client';
 import { generateClientId } from '@/lib/format';
+import { setHapticsEnabled } from '@/lib/haptics';
 import { SECURE_KEYS, secureDelete, secureGet, secureSet } from '@/lib/secure-storage';
 import { normalizeServerUrl } from '@/lib/server-scanner';
 import type {
@@ -32,6 +33,7 @@ import type {
 
 const DEFAULT_PREFS: NotificationPrefs = {
   inAppAlerts: true,
+  hapticsEnabled: true,
   genericPreviewOnly: false,
   mentionOnlyGroups: false,
   quietHoursEnabled: false,
@@ -280,6 +282,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
   const tokenRef = useRef<string | null>(null);
 
   prefsRef.current = prefs;
+  setHapticsEnabled(prefs.hapticsEnabled);
   userRef.current = user;
   serverUrlRef.current = serverUrl;
   tokenRef.current = token;

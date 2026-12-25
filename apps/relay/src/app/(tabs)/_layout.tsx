@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import { Tabs } from 'expo-router';
 import { CircleDashed, MessageCircle, Phone, Settings } from 'lucide-react-native';
 import type { ComponentProps } from 'react';
@@ -15,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { GlassSurface } from '@/components/glass-surface';
 import { Brand, Radii } from '@/constants/theme';
+import { hapticSelection } from '@/lib/haptics';
 import { useTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
@@ -200,9 +200,7 @@ function FloatingGlassTabBar({ state, emitter, navigateToTab }: TabBarProps) {
                 isDark={isDark}
                 inactiveColor={palette.textSecondary}
                 onPress={() => {
-                  if (Platform.OS !== 'web') {
-                    void Haptics.selectionAsync().catch(() => {});
-                  }
+                  hapticSelection();
                   const event = emitter.emit({
                     type: 'tabPress',
                     target: route.key,

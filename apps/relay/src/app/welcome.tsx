@@ -1,5 +1,4 @@
 import { BlurTargetView } from 'expo-blur';
-import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
   ArrowLeft,
@@ -50,6 +49,7 @@ import { RelayLogoBadge, RelayWatermark } from '@/components/relay-logo';
 import { Brand, Fonts, Radii } from '@/constants/theme';
 import { relayFetch } from '@/lib/api-client';
 import { isValidUsername } from '@/lib/format';
+import { hapticError, hapticSelection, hapticSuccess } from '@/lib/haptics';
 import {
   DEFAULT_SERVER_PORT,
   normalizeServerUrl,
@@ -194,9 +194,7 @@ export default function WelcomeScreen() {
       setTimeout(() => {
         watermarkX.value = withSpring(0, { damping: 18 });
       }, 80);
-      if (Platform.OS !== 'web') {
-        void Haptics.selectionAsync().catch(() => {});
-      }
+      hapticSelection();
     },
     [watermarkX]
   );
@@ -246,8 +244,8 @@ export default function WelcomeScreen() {
         setScanError(
           `No Relay server responded on port ${DEFAULT_SERVER_PORT}. Enter your server IP or address below.`
         );
-      } else if (Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      } else {
+        hapticSuccess();
       }
     },
     [serverUrl]
@@ -271,7 +269,7 @@ export default function WelcomeScreen() {
     await setServerUrl(srv.url);
     setManualInput(srv.url);
     if (Platform.OS !== 'web') {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      hapticSuccess();
     }
     if (serverOnlyMode && user) {
       router.back();
@@ -294,9 +292,7 @@ export default function WelcomeScreen() {
       setScanError(
         `Could not reach Relay at ${normalized}. Confirm the server is running on port ${DEFAULT_SERVER_PORT} and your device is on the same private network.`
       );
-      if (Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-      }
+      hapticError();
       return;
     }
     setDiscovered((prev) => {
@@ -435,9 +431,7 @@ export default function WelcomeScreen() {
       setUsernameStatus(status);
       if (status === 'taken') {
         setFieldError(`@${clean.toLowerCase()} is already taken. Try another username.`);
-        if (Platform.OS !== 'web') {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-        }
+        hapticError();
         return;
       }
       if (status === 'error') {
@@ -480,7 +474,7 @@ export default function WelcomeScreen() {
         if (status === 'taken') {
           setFieldError('An account with this email already exists.');
           if (Platform.OS !== 'web') {
-            void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
+            hapticError();
           }
           return;
         }
@@ -518,15 +512,11 @@ export default function WelcomeScreen() {
       setSubmitting(false);
       if (!res.ok) {
         setFieldError(res.error);
-        if (Platform.OS !== 'web') {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-        }
+        hapticError();
         return;
       }
       setWelcomeName(fullName.trim().split(/\s+/)[0] || username.trim());
-      if (Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      }
+      hapticSuccess();
       navigateStep('done');
       setTimeout(() => router.replace('/(tabs)/chats'), 1350);
       return;
@@ -552,15 +542,11 @@ export default function WelcomeScreen() {
       setSubmitting(false);
       if (!res.ok) {
         setFieldError(res.error);
-        if (Platform.OS !== 'web') {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-        }
+        hapticError();
         return;
       }
       setWelcomeName(username.trim().replace(/^@/, ''));
-      if (Platform.OS !== 'web') {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      }
+      hapticSuccess();
       navigateStep('done');
       setTimeout(() => router.replace('/(tabs)/chats'), 1250);
     }
@@ -615,14 +601,8 @@ export default function WelcomeScreen() {
                 onPress={handleBack}
                 hitSlop={10}
                 accessibilityLabel="Go back"
-                style={({ pressed }) => ({ opacity: pressed ? 0.7 : 1 })}>
-                <GlassSurface
-                  variant="subtle"
-                  borderRadius={Radii.pill}
-                  blurTarget={blurTargetRef}
-                  contentStyle={styles.backBtn}>
-                  <ArrowLeft size={18} color={palette.text} strokeWidth={2.3} />
-                </GlassSurface>
+                style={({ pressed }) => [styles.backBtn, { opacity: pressed ? 0.65 : 1 }]}>
+                <ArrowLeft size={21} color={palette.text} strokeWidth={2.3} />
               </Pressable>
             ) : (
               <View style={styles.brandMini}>
@@ -654,19 +634,16 @@ export default function WelcomeScreen() {
               })}
             </View>
           ) : serverUrl && step === 'choice' ? (
-            <Pressable onPress={() => navigateStep('scan', 'back')}>
-              <GlassSurface
-                variant="subtle"
-                borderRadius={Radii.pill}
-                blurTarget={blurTargetRef}
-                contentStyle={styles.serverPill}>
-                <View style={styles.liveDot} />
-                <Text
-                  numberOfLines={1}
-                  style={[styles.serverPillText, { color: palette.textSecondary, fontFamily: Fonts.mono }]}>
-                  {serverUrl.replace(/^https?:\/\//, '')}
-                </Text>
-              </GlassSurface>
+            <Pressable
+              onPress={() => navigateStep('scan', 'back')}
+              hitSlop={8}
+              style={styles.serverPill}>
+              <View style={styles.liveDot} />
+              <Text
+                numberOfLines={1}
+                style={[styles.serverPillText, { color: palette.textSecondary, fontFamily: Fonts.mono }]}>
+                {serverUrl.replace(/^https?:\/\//, '')}
+              </Text>
             </Pressable>
           ) : null}
 

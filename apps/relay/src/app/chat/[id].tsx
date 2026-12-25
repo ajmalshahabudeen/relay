@@ -68,6 +68,7 @@ import {
   getConversationPeer,
   parseRichMessage,
 } from '@/lib/format';
+import { hapticImpact } from '@/lib/haptics';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
 import type { AttachmentMeta, ChatMessage, PollData } from '@/types/relay';
@@ -276,9 +277,7 @@ export default function ChatScreen() {
   const handleSend = async () => {
     const trimmed = composer.trim();
     if (!trimmed) return;
-    if (Platform.OS !== 'web') {
-      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
+    hapticImpact(Haptics.ImpactFeedbackStyle.Light);
     sendTyping(conversationId, false);
 
     if (editing) {
@@ -491,9 +490,7 @@ export default function ChatScreen() {
           ]}>
           <Pressable
             onLongPress={() => {
-              if (Platform.OS !== 'web') {
-                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-              }
+              hapticImpact(Haptics.ImpactFeedbackStyle.Medium);
               setSelectedMsg(item);
             }}
             onPress={() => {
@@ -740,37 +737,14 @@ export default function ChatScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
       style={[styles.root, { backgroundColor: palette.background }]}>
       <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
-        <FlatList
-          ref={flatListRef}
-          data={messages}
-          keyExtractor={(item) => item.id}
-          renderItem={renderMessage}
-          onScroll={(e) => {
-            const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
-            const farFromBottom =
-              contentSize.height - (layoutMeasurement.height + contentOffset.y) > 220;
-            setShowScrollBottom(farFromBottom);
-          }}
-          scrollEventThrottle={60}
-          contentContainerStyle={{
-            paddingTop: Math.max(insets.top + 74, 86) + (pinnedMessage ? 44 : 0),
-            paddingHorizontal: 14,
-            paddingBottom: 112 + Math.max(insets.bottom, 8),
-            gap: 6,
-            flexGrow: 1,
-          }}
-        />
-      </BlurTargetView>
-
-      {/* Blurred glass floating header */}
-      <View style={[styles.headerWrap, { top: Math.max(insets.top + 6, 12) }]}>
-        <GlassSurface
-          variant="deep"
-          borderRadius={Radii.pill}
-          blurTarget={blurTargetRef}
-          contentStyle={styles.headerInner}>
+        {/* Plain background-free header */}
+        <View
+          style={[
+            styles.plainHeader,
+            { paddingTop: Math.max(insets.top + 8, 16) },
+          ]}>
           <Pressable onPress={() => router.back()} hitSlop={8} style={styles.headerBack}>
-            <ArrowLeft size={20} color={palette.text} strokeWidth={2.3} />
+            <ArrowLeft size={21} color={palette.text} strokeWidth={2.3} />
           </Pressable>
           <Pressable
             onPress={() => router.push({ pathname: '/chat/info/[id]', params: { id: conversationId } })}
@@ -780,7 +754,7 @@ export default function ChatScreen() {
               image={conversation?.avatar || peer?.image}
               seed={conversationId}
               kind={conversation?.kind ?? 'direct'}
-              size={36}
+              size={38}
               online={isPeerOnline}
             />
             <View style={{ flex: 1 }}>
@@ -817,7 +791,7 @@ export default function ChatScreen() {
                 }}
                 hitSlop={6}
                 style={styles.headerIconBtn}>
-                <Phone size={18} color={palette.text} />
+                <Phone size={19} color={palette.text} />
               </Pressable>
               <Pressable
                 onPress={() => {
@@ -826,26 +800,48 @@ export default function ChatScreen() {
                 }}
                 hitSlop={6}
                 style={styles.headerIconBtn}>
-                <Video size={18} color={palette.text} />
+                <Video size={19} color={palette.text} />
               </Pressable>
             </View>
           ) : null}
-        </GlassSurface>
+        </View>
 
         {pinnedMessage ? (
-          <GlassSurface
-            variant="subtle"
-            borderRadius={16}
-            blurTarget={blurTargetRef}
-            style={{ marginTop: 6 }}
-            contentStyle={styles.pinBanner}>
-            <Pin size={13} color={palette.accentText} />
-            <Text numberOfLines={1} style={[styles.pinText, { color: palette.text }]}>
-              {pinnedMessage.body || pinnedMessage.kind}
-            </Text>
-          </GlassSurface>
+          <View style={styles.pinBannerWrap}>
+            <GlassSurface
+              variant="subtle"
+              borderRadius={16}
+              blurTarget={blurTargetRef}
+              contentStyle={styles.pinBanner}>
+              <Pin size={13} color={palette.accentText} />
+              <Text numberOfLines={1} style={[styles.pinText, { color: palette.text }]}>
+                {pinnedMessage.body || pinnedMessage.kind}
+              </Text>
+            </GlassSurface>
+          </View>
         ) : null}
-      </View>
+
+        <FlatList
+          ref={flatListRef}
+          data={messages}
+          keyExtractor={(item) => item.id}
+          renderItem={renderMessage}
+          onScroll={(e) => {
+            const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+            const farFromBottom =
+              contentSize.height - (layoutMeasurement.height + contentOffset.y) > 220;
+            setShowScrollBottom(farFromBottom);
+          }}
+          scrollEventThrottle={60}
+          contentContainerStyle={{
+            paddingTop: 10,
+            paddingHorizontal: 14,
+            paddingBottom: 112 + Math.max(insets.bottom, 8),
+            gap: 6,
+            flexGrow: 1,
+          }}
+        />
+      </BlurTargetView>
 
       {/* Scroll-to-latest pill */}
       {showScrollBottom ? (
@@ -1173,18 +1169,16 @@ export default function ChatScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  headerWrap: {
-    position: 'absolute',
-    left: 12,
-    right: 12,
-    zIndex: 50,
-  },
-  headerInner: {
+  plainHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+  },
+  pinBannerWrap: {
+    paddingHorizontal: 14,
+    paddingBottom: 4,
   },
   headerBack: {
     padding: 4,

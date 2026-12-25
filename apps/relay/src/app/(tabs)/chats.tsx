@@ -43,6 +43,7 @@ import {
   getConversationPeer,
   getMessagePreview,
 } from '@/lib/format';
+import { hapticImpact } from '@/lib/haptics';
 import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
@@ -126,9 +127,7 @@ export default function ChatsScreen() {
         <Pressable
           onPress={() => router.push({ pathname: '/chat/[id]', params: { id: item.id } })}
           onLongPress={() => {
-            if (Platform.OS !== 'web') {
-              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-            }
+            hapticImpact(Haptics.ImpactFeedbackStyle.Medium);
             setMenuConv(item);
           }}
           style={({ pressed }) => [
@@ -225,12 +224,34 @@ export default function ChatsScreen() {
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
       <BlurTargetView ref={blurTargetRef ?? undefined} style={{ flex: 1 }}>
+        {/* Plain background-free header matching Status/Calls/Settings */}
+        <View
+          style={[
+            styles.plainHeader,
+            { paddingTop: Math.max(insets.top + 12, 20) },
+          ]}>
+          <View style={styles.headerLeft}>
+            <RelayLogoBadge size={30} pulse={false} />
+            <Text style={[styles.headerTitle, { color: palette.text }]}>Relay</Text>
+          </View>
+          <View style={styles.headerRight}>
+            <SignalPill blurTarget={blurTargetRef} onPress={() => setSignalOpen(true)} />
+            <Pressable
+              accessibilityLabel="Global search"
+              onPress={() => router.push('/search')}
+              hitSlop={8}
+              style={styles.iconCircle}>
+              <Search size={19} color={palette.text} strokeWidth={2.2} />
+            </Pressable>
+          </View>
+        </View>
+
         <FlatList
           data={filtered}
           keyExtractor={(item) => item.id}
           renderItem={renderRow}
           contentContainerStyle={{
-            paddingTop: Math.max(insets.top + 66, 80),
+            paddingTop: 4,
             paddingHorizontal: 14,
             paddingBottom: BottomTabInset + 72,
             gap: 8,
@@ -347,36 +368,6 @@ export default function ChatsScreen() {
         />
       </BlurTargetView>
 
-      {/* Blurred floating header (rendered AFTER FlatList per SDK 58 BlurView guidance!) */}
-      <View
-        style={[
-          styles.headerWrap,
-          { top: Math.max(insets.top + 6, 12) },
-        ]}>
-        <GlassSurface
-          variant="deep"
-          borderRadius={Radii.pill}
-          blurTarget={blurTargetRef}
-          contentStyle={styles.headerInner}>
-          <View style={styles.headerLeft}>
-            <RelayLogoBadge size={30} pulse={false} />
-            <Text style={[styles.headerTitle, { color: palette.text }]}>Relay</Text>
-          </View>
-          <View style={styles.headerRight}>
-            <SignalPill blurTarget={blurTargetRef} onPress={() => setSignalOpen(true)} />
-            <Pressable
-              accessibilityLabel="Global search"
-              onPress={() => router.push('/search')}
-              style={[
-                styles.iconCircle,
-                { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(14,15,19,0.06)' },
-              ]}>
-              <Search size={16} color={palette.text} strokeWidth={2.3} />
-            </Pressable>
-          </View>
-        </GlassSurface>
-      </View>
-
       {/* Floating lime compose FAB */}
       <Pressable
         accessibilityLabel="Start new chat"
@@ -490,41 +481,31 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  headerWrap: {
-    position: 'absolute',
-    left: 14,
-    right: 14,
-    zIndex: 50,
-    maxWidth: 680,
-    alignSelf: 'center',
-  },
-  headerInner: {
+  plainHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingLeft: 10,
-    paddingRight: 10,
-    paddingVertical: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 12,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 9,
+    gap: 10,
   },
   headerTitle: {
-    fontSize: 19,
+    fontSize: 22,
     fontWeight: '900',
-    letterSpacing: -0.6,
+    letterSpacing: -0.7,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   iconCircle: {
     width: 34,
     height: 34,
-    borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
   },
