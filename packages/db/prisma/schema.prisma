@@ -48,6 +48,7 @@ model User {
   statusUpdates       StatusUpdate[]
   callsInitiated      CallRecord[]         @relation("CallsInitiated")
   callsReceived       CallRecord[]         @relation("CallsReceived")
+  pushDevices         PushDevice[]
 
   @@unique([email])
   @@unique([username])
@@ -410,4 +411,33 @@ model CallRecord {
   @@index([callerId, startedAt])
   @@index([calleeId, startedAt])
   @@map("callRecord")
+}
+
+model PushDevice {
+  id            String    @id
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceKey     String
+  sessionId     String?
+  platform      String    @default("android")
+  transport     String    @default("relay_local")
+  token         String?
+  endpoint      String?
+  p256dh        String?
+  authKey       String?
+  deviceName    String?
+  appVersion    String?
+  hidePreview   Boolean   @default(false)
+  isActive      Boolean   @default(true)
+  lastSuccessAt DateTime?
+  lastError     String?
+  lastSeenAt    DateTime  @default(now())
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([userId, deviceKey])
+  @@index([userId, isActive])
+  @@index([sessionId])
+  @@index([transport, isActive])
+  @@map("pushDevice")
 }

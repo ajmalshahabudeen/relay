@@ -8,6 +8,7 @@ import {
   publishToUsers,
   safeJsonBigInt,
 } from "@/lib/client-realtime";
+import { callInternalApi } from "@/lib/internal-api";
 import { corsJson, corsPreflight } from "@/lib/cors";
 
 const sendMessageSchema = z.object({
@@ -274,6 +275,44 @@ export async function POST(
     conversationId,
     message: serialized,
   });
+
+  // Trigger background push notifications for other conversation members (zero Firebase required).
+  const recipients = memberIds.filter((uid) => uid !== session.user.id);
+  if (recipients.length > 0 && member.conversation.kind !== "self") {
+    const senderTitle =
+      member.conversation.kind === "group" && member.conversation.title
+        ? `${session.user.name} · ${member.conversation.title}`
+        : session.user.name || "Relay";
+    const previewBody =
+      input.kind === "text"
+        ? input.body.slice(0, 180)
+        : input.kind === "voice"
+          ? "Voice message"
+          : input.kind === "poll"
+            ? "New poll"
+            : input.kind === "image"
+              ? "Photo"
+              : input.kind === "video"
+                ? "Video"
+                : input.kind === "document"
+                  ? "Document"
+                  : input.kind === "audio"
+                    ? "Audio"
+                    : "New message";
+    void callInternalApi("/internal/push/dispatch", {
+      method: "POST",
+      body: JSON.stringify({
+        kind: "message",
+        notificationId: created.msg.id,
+        senderId: session.user.id,
+        conversationId,
+        messageId: created.msg.id,
+        targetUserIds: recipients,
+        title: senderTitle,
+        body: previewBody,
+      }),
+    }).catch(() => {});
+  }
 
   return corsJson(
     request,

@@ -8,11 +8,22 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AppState } from 'react-native';
 
 import { relayDb } from '@/db/database';
 import { deriveWsBaseUrl, extractAuthToken, relayFetch } from '@/lib/api-client';
+import { isAppCurrentlyLocked } from '@/lib/app-lock';
 import { generateClientId } from '@/lib/format';
 import { setHapticsEnabled } from '@/lib/haptics';
+import {
+  configureNotificationChannelsAndHandler,
+  fetchPendingNotifications,
+  fetchPushStatus,
+  isInQuietHours,
+  presentLocalNotification,
+  registerPushDevice,
+  unregisterPushDevice,
+} from '@/lib/push-notifications';
 import { SECURE_KEYS, secureDelete, secureGet, secureSet } from '@/lib/secure-storage';
 import { normalizeServerUrl } from '@/lib/server-scanner';
 import type {
@@ -25,6 +36,8 @@ import type {
   MessageKind,
   NotificationPrefs,
   PrivacyLastSeen,
+  PushCapabilities,
+  PushTransportKind,
   RelayUser,
   ServiceProbeState,
   StatusItem,
@@ -33,6 +46,7 @@ import type {
 
 const DEFAULT_PREFS: NotificationPrefs = {
   inAppAlerts: true,
+  pushNotificationsEnabled: true,
   hapticsEnabled: true,
   autoCheckUpdates: true,
   genericPreviewOnly: false,
@@ -191,6 +205,9 @@ type RelayContextValue = {
     durationSec: number;
   }) => Promise<void>;
   activeConversationIdRef: React.MutableRefObject<string | null>;
+  pushCapabilities: PushCapabilities | null;
+  activePushTransport: PushTransportKind;
+  syncPushRegistration: (overrideEndpoint?: string | null) => Promise<{ ok: true; transport: PushTransportKind } | { ok: false; error: string }>;
 };
 
 const RelayContext = createContext<RelayContextValue | null>(null);
@@ -251,6 +268,8 @@ export function RelayProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<NotificationPrefs>(DEFAULT_PREFS);
   const [banners, setBanners] = useState<InAppBanner[]>([]);
   const [activeCall, setActiveCall] = useState<ActiveCallSignal | null>(null);
+  const [pushCapabilities, setPushCapabilities] = useState<PushCapabilities | null>(null);
+  const [activePushTransport, setActivePushTransport] = useState<PushTransportKind>('relay_local');
 
   // WebSocket diagnostics state
   const [wsStatus, setWsStatus] = useState<WsConnectionStatus>('offline');
@@ -282,15 +301,31 @@ export function RelayProvider({ children }: { children: ReactNode }) {
   const userRef = useRef<RelayUser | null>(null);
   const serverUrlRef = useRef<string | null>(null);
   const tokenRef = useRef<string | null>(null);
+  const seenNotificationIdsRef = useRef<Set<string>>(new Set());
+  const pushCapabilitiesRef = useRef<PushCapabilities | null>(null);
 
   prefsRef.current = prefs;
   setHapticsEnabled(prefs.hapticsEnabled);
   userRef.current = user;
   serverUrlRef.current = serverUrl;
   tokenRef.current = token;
+  pushCapabilitiesRef.current = pushCapabilities;
+
+  const markNotificationSeen = useCallback((id: string): boolean => {
+    if (!id) return true;
+    const set = seenNotificationIdsRef.current;
+    if (set.has(id)) return false;
+    set.add(id);
+    if (set.size > 200) {
+      const oldest = set.values().next().value;
+      if (oldest) set.delete(oldest);
+    }
+    return true;
+  }, []);
 
   const pushBanner = useCallback((banner: Omit<InAppBanner, 'id' | 'createdAt'>) => {
     if (!prefsRef.current.inAppAlerts) return;
+    if (isInQuietHours(prefsRef.current)) return;
     const item: InAppBanner = {
       ...banner,
       id: generateClientId('bnr'),
@@ -301,6 +336,141 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       setBanners((prev) => prev.filter((b) => b.id !== item.id));
     }, 4200);
   }, []);
+
+  const deliverNotificationAlert = useCallback(
+    (input: {
+      notificationId: string;
+      kind: 'message' | 'call' | 'test' | 'system';
+      title: string;
+      body: string;
+      conversationId?: string | null;
+      callId?: string | null;
+      channelId?: string;
+    }) => {
+      if (prefsRef.current.pushNotificationsEnabled === false && input.kind !== 'test') return;
+      if (input.kind !== 'test' && isInQuietHours(prefsRef.current)) return;
+      if (!markNotificationSeen(input.notificationId)) return;
+
+      const isLockedNow = isAppCurrentlyLocked();
+      const mask = isLockedNow || prefsRef.current.genericPreviewOnly;
+      const safeTitle = mask ? 'Relay' : input.title || 'Relay';
+      const safeBody = mask
+        ? input.kind === 'call'
+          ? 'Incoming call'
+          : input.kind === 'test'
+            ? 'Test notification delivered'
+            : 'New message'
+        : input.body || 'New message';
+
+      const isViewingChat =
+        input.kind === 'message' &&
+        Boolean(input.conversationId) &&
+        activeConversationIdRef.current === input.conversationId;
+
+      if (input.kind === 'test') {
+        pushBanner({
+          title: safeTitle,
+          body: safeBody,
+        });
+        void presentLocalNotification({
+          title: safeTitle,
+          body: safeBody,
+          kind: 'test',
+          channelId: input.channelId,
+          forceBanner: true,
+        });
+        return;
+      }
+
+      if (AppState.currentState !== 'active' || isLockedNow) {
+        void presentLocalNotification({
+          title: safeTitle,
+          body: safeBody,
+          conversationId: input.conversationId,
+          callId: input.callId,
+          kind: input.kind,
+          channelId: input.channelId,
+          forceBanner: true,
+        });
+        return;
+      }
+
+      if (!isViewingChat) {
+        pushBanner({
+          title: safeTitle,
+          body: safeBody,
+          conversationId: input.conversationId ?? undefined,
+        });
+      }
+    },
+    [markNotificationSeen, pushBanner]
+  );
+
+  const syncPushRegistration = useCallback(
+    async (
+      overrideEndpoint?: string | null
+    ): Promise<{ ok: true; transport: PushTransportKind } | { ok: false; error: string }> => {
+      const url = serverUrlRef.current;
+      const tok = tokenRef.current;
+      if (!url || !tok) {
+        return { ok: false, error: 'Sign in first to configure notifications.' };
+      }
+
+      let caps = pushCapabilitiesRef.current;
+      const statusRes = await fetchPushStatus(url, tok);
+      if (statusRes.ok) {
+        caps = statusRes.capabilities;
+        setPushCapabilities(statusRes.capabilities);
+      }
+
+      const res = await registerPushDevice(url, tok, {
+        enabled: prefsRef.current.pushNotificationsEnabled !== false,
+        hidePreview: prefsRef.current.genericPreviewOnly,
+        customEndpoint: overrideEndpoint,
+        capabilities: caps,
+      });
+      if (res.ok) {
+        setActivePushTransport(res.transport);
+      }
+      return res;
+    },
+    []
+  );
+
+  const syncPendingNotifications = useCallback(async () => {
+    const url = serverUrlRef.current;
+    const tok = tokenRef.current;
+    if (!url || !tok) return;
+
+    const savedCursor = await secureGet(SECURE_KEYS.lastNotifyCursor);
+    const result = await fetchPendingNotifications(url, tok, {
+      afterSeq: savedCursor ?? '0',
+      hidePreview: prefsRef.current.genericPreviewOnly || isAppCurrentlyLocked(),
+    });
+    if (!result) return;
+
+    // On first run with no cursor, seed cursor silently instead of spamming old chat history.
+    if (savedCursor === null) {
+      if (result.nextCursor) {
+        await secureSet(SECURE_KEYS.lastNotifyCursor, result.nextCursor);
+      }
+      return;
+    }
+
+    if (result.nextCursor && result.nextCursor !== savedCursor) {
+      await secureSet(SECURE_KEYS.lastNotifyCursor, result.nextCursor);
+    }
+
+    for (const item of result.notifications.slice(-3)) {
+      deliverNotificationAlert({
+        notificationId: item.notificationId,
+        kind: 'message',
+        title: item.title,
+        body: item.body,
+        conversationId: item.conversationId,
+      });
+    }
+  }, [deliverNotificationAlert]);
 
   const dismissBanner = useCallback((id: string) => {
     setBanners((prev) => prev.filter((b) => b.id !== id));
@@ -551,12 +721,32 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Load fresh server data once authenticated
+  // Load fresh server data once authenticated & register push device
   useEffect(() => {
     if (hydrated && serverUrl && token && user) {
+      void configureNotificationChannelsAndHandler();
       void refreshAll();
+      void syncPushRegistration();
+      void syncPendingNotifications();
     }
-  }, [hydrated, refreshAll, serverUrl, token, user]);
+  }, [hydrated, refreshAll, serverUrl, syncPendingNotifications, syncPushRegistration, token, user]);
+
+  // Keep server-side push privacy & enabled state synced when notification settings change
+  useEffect(() => {
+    if (!hydrated || !serverUrl || !token || !user) return;
+    const timer = setTimeout(() => {
+      void syncPushRegistration();
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [
+    hydrated,
+    prefs.genericPreviewOnly,
+    prefs.pushNotificationsEnabled,
+    serverUrl,
+    syncPushRegistration,
+    token,
+    user,
+  ]);
 
   // WebSocket lifecycle with exponential backoff + jitter
   const sendRawWs = useCallback((payload: Record<string, unknown>) => {
@@ -668,6 +858,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
           sendPing(true);
           void flushOutbox();
           void syncMissedEvents();
+          void syncPendingNotifications();
           void refreshConversations();
 
           pingTimerRef.current = setInterval(() => {
@@ -766,15 +957,30 @@ export function RelayProvider({ children }: { children: ReactNode }) {
               msg.senderId !== userRef.current?.id &&
               activeConversationIdRef.current !== msg.conversationId
             ) {
-              pushBanner({
+              deliverNotificationAlert({
+                notificationId: msg.id,
+                kind: 'message',
                 title: 'New Relay message',
-                body: prefsRef.current.genericPreviewOnly
-                  ? 'Tap to open message'
-                  : msg.body || `New ${msg.kind}`,
+                body: msg.body || `New ${msg.kind}`,
                 conversationId: msg.conversationId,
               });
             }
             emitEvent('chat.message', { ...data, message: msg });
+          } else if (type === 'push.notify') {
+            const rawKind = String(data.kind ?? 'message');
+            const kind =
+              rawKind === 'call' || rawKind === 'test' || rawKind === 'system'
+                ? rawKind
+                : 'message';
+            deliverNotificationAlert({
+              notificationId: String(data.notificationId ?? data.messageId ?? data.callId ?? ''),
+              kind,
+              title: String(data.title ?? 'Relay'),
+              body: String(data.body ?? ''),
+              conversationId: data.conversationId ? String(data.conversationId) : null,
+              callId: data.callId ? String(data.callId) : null,
+              channelId: data.channelId ? String(data.channelId) : undefined,
+            });
           } else if (type === 'chat.event') {
             if (data.eventSeq) {
               void relayDb.setSyncCursor(String(data.eventSeq));
@@ -884,15 +1090,16 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       typingTimers.clear();
     };
   }, [
+    deliverNotificationAlert,
     emitEvent,
     flushOutbox,
     hydrated,
-    pushBanner,
     refreshConversations,
     refreshUsers,
     sendPing,
     serverUrl,
     syncMissedEvents,
+    syncPendingNotifications,
     token,
     user,
   ]);
@@ -1086,14 +1293,19 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     const url = serverUrlRef.current;
     const tok = tokenRef.current;
     if (url && tok) {
+      await unregisterPushDevice(url, tok).catch(() => {});
       await relayFetch(url, '/api/auth/sign-out', { method: 'POST', token: tok }).catch(() => {});
     }
     await secureDelete(SECURE_KEYS.sessionToken);
+    await secureDelete(SECURE_KEYS.lastNotifyCursor);
     setToken(null);
     setUser(null);
     setSessionId(null);
     setOnlineUserIds([]);
     setActiveCall(null);
+    setPushCapabilities(null);
+    setActivePushTransport('relay_local');
+    seenNotificationIdsRef.current.clear();
   }, []);
 
   const updateProfile = useCallback<RelayContextValue['updateProfile']>(async (patch) => {
@@ -1472,9 +1684,13 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       createStatus,
       logCall,
       activeConversationIdRef,
+      pushCapabilities,
+      activePushTransport,
+      syncPushRegistration,
     }),
     [
       activeCall,
+      activePushTransport,
       banners,
       calls,
       clearActiveCall,
@@ -1494,6 +1710,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       pingWsNow,
       prefs,
       pushBanner,
+      pushCapabilities,
       reconnectWs,
       refreshAll,
       refreshCalls,
@@ -1513,6 +1730,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       startCall,
       statuses,
       subscribeEvent,
+      syncPushRegistration,
       toggleBlockUser,
       toggleReaction,
       typingByConversation,

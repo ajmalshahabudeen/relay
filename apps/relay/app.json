@@ -23,6 +23,7 @@
       "package": "app.relay.messenger",
       "permissions": [
         "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
         "android.permission.FOREGROUND_SERVICE",
@@ -52,6 +53,19 @@
       "expo-secure-store",
       "expo-sqlite",
       "expo-audio",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Allow Relay to use Face ID to unlock the app."
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#A5FB2A",
+          "defaultChannel": "relay-messages"
+        }
+      ],
       [
         "expo-build-properties",
         {

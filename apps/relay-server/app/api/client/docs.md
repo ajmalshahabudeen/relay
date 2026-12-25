@@ -9,11 +9,15 @@ Authenticated REST endpoints consumed by the `apps/relay` private messenger clie
 - `me/route.ts` — `GET` / `PATCH` own profile (`name`, `age`, `bio`, `image`) and privacy preferences (`privacyLastSeen`, `privacyReadReceipts`, `privacyTyping`).
 - `users/route.ts` — `GET` approved directory users with `isSelf` and `isBlocked` flags (no emails/secrets leaked).
 - `blocks/route.ts` & `blocks/[userId]/route.ts` — `GET` / `POST` / `DELETE` user blocks.
-- `devices/route.ts` & `devices/[sessionId]/route.ts` — `GET` / `DELETE` active device sessions.
+- `devices/route.ts` & `devices/[sessionId]/route.ts` — `GET` / `DELETE` active device sessions (revoking a session also deactivates its `pushDevice` rows). Updated on 2026-12-25.
+- `push/register/route.ts` — `POST` / `DELETE` idempotent device push registration (`relay_local`, SSRF-validated `unifiedpush`/ntfy, `expo`, `fcm`, `apns`) and sign-out cleanup. Created on 2026-12-25.
+- `push/devices/route.ts` — `GET` current user's active push devices (endpoints masked) plus server push capabilities. Created on 2026-12-25.
+- `push/test/route.ts` — `POST` synchronous test push notification dispatch for live delivery verification. Created on 2026-12-25.
+- `notifications/pending/route.ts` — `GET` cursor-based offline catch-up of unread, unmuted, non-blocked message notifications honoring `hidePreview`. Created on 2026-12-25.
 - `conversations/route.ts` — `GET` user conversations with unread counts, members, last message; `POST` create 1:1 / self / group chat or join group via invite code.
 - `conversations/[id]/route.ts` — `PATCH` per-member preferences (`pinned`, `archived`, `mutedUntil`) or shared metadata (`title`, `description`, `disappearingSeconds`, `permissionsJson`).
 - `conversations/[id]/members/route.ts` — `POST` add/promote/demote group member; `DELETE` remove member or leave group.
-- `conversations/[id]/messages/route.ts` — `GET` paginated messages; `POST` idempotent message send (deduplicated by client ID) writing to `MessageEvent`.
+- `conversations/[id]/messages/route.ts` — `GET` paginated messages; `POST` idempotent message send (deduplicated by client ID) writing to `MessageEvent` and firing background `/internal/push/dispatch`. Updated on 2026-12-25.
 - `messages/[id]/route.ts` — `PATCH` edit/pin; `DELETE` delete for everyone (tombstone).
 - `messages/[id]/react/route.ts` — `POST` toggle emoji reaction.
 - `messages/[id]/poll-vote/route.ts` — `POST` vote in poll message.

@@ -1,6 +1,8 @@
+import * as Notifications from 'expo-notifications';
 import { Stack, router, useGlobalSearchParams, usePathname, useSegments, type Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -15,6 +17,7 @@ import {
   parseRelayDeepLink,
   setPendingDeepLink,
 } from '@/lib/deep-link';
+import { AppLockProvider } from '@/providers/app-lock-provider';
 import { BlurTargetProvider } from '@/providers/blur-target-provider';
 import { RelayProvider, useRelay } from '@/providers/relay-provider';
 import { RelayThemeProvider, useRelayTheme } from '@/providers/theme-provider';
@@ -51,6 +54,35 @@ function AuthGateNavigator() {
     }
   }, [globalParams, hydrated, pathname, segments, serverUrl, user]);
 
+  // Open chat/call links when the user taps a local or remote notification.
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+
+    const handleNotificationResponse = (response: Notifications.NotificationResponse | null) => {
+      const rawUrl = response?.notification.request.content.data?.url;
+      if (typeof rawUrl !== 'string' || !rawUrl) return;
+      const href = deepLinkToInternalHref(parseRelayDeepLink(rawUrl));
+      if (!href) return;
+      if (!hydrated || !serverUrl || !user) {
+        setPendingDeepLink(href);
+      } else {
+        router.push(href);
+      }
+      Notifications.clearLastNotificationResponse();
+    };
+
+    try {
+      handleNotificationResponse(Notifications.getLastNotificationResponse());
+    } catch {
+      // Ignore environments without notification launch context.
+    }
+
+    const subscription = Notifications.addNotificationResponseReceivedListener(
+      handleNotificationResponse
+    );
+    return () => subscription.remove();
+  }, [hydrated, serverUrl, user]);
+
   return (
     <Stack
       screenOptions={{
@@ -83,12 +115,14 @@ export default function RootLayout() {
         <RelayThemeProvider>
           <BlurTargetProvider>
             <RelayProvider>
-              <AppUpdateProvider>
-                <AuthGateNavigator />
-                <InAppBannerOverlay />
-                <IncomingCallOverlay />
-                <AnimatedSplashOverlay />
-              </AppUpdateProvider>
+              <AppLockProvider>
+                <AppUpdateProvider>
+                  <AuthGateNavigator />
+                  <InAppBannerOverlay />
+                  <IncomingCallOverlay />
+                </AppUpdateProvider>
+              </AppLockProvider>
+              <AnimatedSplashOverlay />
             </RelayProvider>
           </BlurTargetProvider>
         </RelayThemeProvider>

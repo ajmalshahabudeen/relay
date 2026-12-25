@@ -1,6 +1,7 @@
 import { BlurTargetView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
 import {
   Ban,
@@ -10,14 +11,17 @@ import {
   Copy,
   Database,
   Download,
+  Lock,
   LogOut,
   MonitorSmartphone,
   Moon,
   QrCode,
   Radar,
   RefreshCw,
+  Send,
   Share2,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   Sun,
   Trash2,
@@ -47,8 +51,16 @@ import { InviteMatrix } from '@/components/qr-matrix';
 import { SignalDiagnosticsOverlay, SignalPill } from '@/components/signal-pill';
 import { BottomTabInset, Brand, Fonts, Radii } from '@/constants/theme';
 import { relayDb } from '@/db/database';
+import { LOCK_TIMEOUT_OPTIONS } from '@/lib/app-lock';
 import { buildUserInviteLink } from '@/lib/deep-link';
-import { hapticSelection } from '@/lib/haptics';
+import { hapticError, hapticSelection, hapticSuccess } from '@/lib/haptics';
+import {
+  getNotificationPermissionStatus,
+  requestNotificationPermission,
+  sendTestPush,
+} from '@/lib/push-notifications';
+import { SECURE_KEYS, secureDelete, secureGet, secureSet } from '@/lib/secure-storage';
+import { useAppLock } from '@/providers/app-lock-provider';
 import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
@@ -60,6 +72,7 @@ export default function SettingsScreen() {
     users,
     devices,
     serverUrl,
+    token,
     prefs,
     updatePrefs,
     updateProfile,
@@ -67,7 +80,10 @@ export default function SettingsScreen() {
     revokeDevice,
     toggleBlockUser,
     logout,
+    activePushTransport,
+    syncPushRegistration,
   } = useRelay();
+  const appLock = useAppLock();
   const { mode, resolved, palette, setMode } = useRelayTheme();
   const { currentVersion, checking: checkingUpdate, lastResult: updateResult, checkNow } =
     useAppUpdate();
@@ -84,10 +100,108 @@ export default function SettingsScreen() {
   const [qrOpen, setQrOpen] = useState(false);
   const [stats, setStats] = useState({ messages: 0, conversations: 0, outbox: 0 });
   const [copiedInvite, setCopiedInvite] = useState(false);
+  const [lockMessage, setLockMessage] = useState<string | null>(null);
+  const [notifPermission, setNotifPermission] = useState<'granted' | 'denied' | 'undetermined' | 'unsupported'>('undetermined');
+  const [pushEndpointOpen, setPushEndpointOpen] = useState(false);
+  const [pushEndpointDraft, setPushEndpointDraft] = useState('');
+  const [savedPushEndpoint, setSavedPushEndpoint] = useState<string | null>(null);
+  const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
+  const [testingPush, setTestingPush] = useState(false);
+  const [savingEndpoint, setSavingEndpoint] = useState(false);
 
   useEffect(() => {
     void relayDb.estimateStats().then(setStats);
+    void getNotificationPermissionStatus().then(setNotifPermission);
+    void secureGet(SECURE_KEYS.pushEndpoint).then((val) => {
+      setSavedPushEndpoint(val);
+      setPushEndpointDraft(val ?? '');
+    });
   }, []);
+
+  const handleToggleAppLock = async (nextValue: boolean) => {
+    setLockMessage(null);
+    if (nextValue) {
+      const res = await appLock.enableLock();
+      if (!res.ok) {
+        hapticError();
+        setLockMessage(res.message);
+      }
+      return;
+    }
+    const res = await appLock.disableLock();
+    if (!res.ok) {
+      hapticError();
+      setLockMessage(res.message);
+    }
+  };
+
+  const handleTogglePush = async (nextValue: boolean) => {
+    setPushStatusMsg(null);
+    if (nextValue) {
+      const perm = await requestNotificationPermission();
+      setNotifPermission(perm);
+    }
+    await updatePrefs({ pushNotificationsEnabled: nextValue });
+    hapticSelection();
+  };
+
+  const handleSavePushEndpoint = async () => {
+    const trimmed = pushEndpointDraft.trim();
+    setSavingEndpoint(true);
+    setPushStatusMsg(null);
+    const res = await syncPushRegistration(trimmed || null);
+    setSavingEndpoint(false);
+    if (!res.ok) {
+      hapticError();
+      setPushStatusMsg(res.error);
+      return;
+    }
+    if (trimmed) {
+      await secureSet(SECURE_KEYS.pushEndpoint, trimmed);
+      setSavedPushEndpoint(trimmed);
+      setPushStatusMsg('Background push endpoint saved.');
+    } else {
+      await secureDelete(SECURE_KEYS.pushEndpoint);
+      setSavedPushEndpoint(null);
+      setPushStatusMsg('Switched back to built-in Relay alerts.');
+    }
+    hapticSuccess();
+    setPushEndpointOpen(false);
+  };
+
+  const handleSendTestPush = async () => {
+    if (!serverUrl || !token || testingPush) return;
+    setTestingPush(true);
+    setPushStatusMsg(null);
+    const perm = await requestNotificationPermission();
+    setNotifPermission(perm);
+    const res = await sendTestPush(serverUrl, token);
+    setTestingPush(false);
+    if (!res.ok) {
+      hapticError();
+      setPushStatusMsg(res.error);
+      return;
+    }
+    hapticSuccess();
+    if (res.remoteAttempted > 0) {
+      setPushStatusMsg(
+        res.remoteSucceeded > 0
+          ? `Sent to ${res.remoteSucceeded}/${res.remoteAttempted} background endpoint${res.remoteAttempted === 1 ? '' : 's'} and live app.`
+          : 'Live alert sent, but background endpoint failed to respond.'
+      );
+    } else {
+      setPushStatusMsg('Test notification sent via your Relay server.');
+    }
+  };
+
+  const transportLabel =
+    activePushTransport === 'unifiedpush'
+      ? 'Background endpoint'
+      : activePushTransport === 'fcm' || activePushTransport === 'apns'
+        ? 'Direct push'
+        : activePushTransport === 'expo'
+          ? 'Relay push'
+          : 'Built-in live alerts';
 
   const blockedUsers = users.filter((u) => u.isBlocked);
   const inviteCode = user?.username
@@ -323,9 +437,200 @@ export default function SettingsScreen() {
           </Pressable>
         </View>
 
+        {/* SECURITY — Device Lockscreen App Lock */}
+        <Text style={[styles.section, { color: palette.textMuted }]}>SECURITY</Text>
+        <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, gap: 14 }]}>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <Lock size={15} color={palette.accentText} strokeWidth={2.4} />
+                <Text style={[styles.cardTitle, { color: palette.text }]}>App lock</Text>
+              </View>
+              <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                {appLock.security.label}
+              </Text>
+            </View>
+            <Switch
+              value={appLock.enabled}
+              disabled={!appLock.security.supported}
+              onValueChange={(v) => void handleToggleAppLock(v)}
+              trackColor={{ true: Brand.lime }}
+            />
+          </View>
+
+          {appLock.security.supported && !appLock.security.hasLockscreen ? (
+            <View style={[styles.storageRow, { backgroundColor: palette.warningSoft }]}>
+              <Text style={[styles.cardSub, { color: palette.textSecondary, flex: 1 }]}>
+                Add a PIN, pattern, passcode, or biometric lock on your device to enable App lock.
+              </Text>
+              <Pressable onPress={() => void Linking.openSettings().catch(() => {})} hitSlop={8}>
+                <Text style={{ fontSize: 12, fontWeight: '800', color: palette.accentText }}>
+                  Settings
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          {lockMessage ? (
+            <Text style={[styles.cardSub, { color: palette.danger }]}>{lockMessage}</Text>
+          ) : null}
+
+          {appLock.enabled ? (
+            <>
+              <View style={{ gap: 8 }}>
+                <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                  Auto-lock after leaving Relay
+                </Text>
+                <View style={[styles.themeGrid, { backgroundColor: palette.backgroundElement }]}>
+                  {LOCK_TIMEOUT_OPTIONS.map((opt) => {
+                    const active = appLock.timeoutSec === opt.seconds;
+                    return (
+                      <Pressable
+                        key={opt.seconds}
+                        onPress={async () => {
+                          setLockMessage(null);
+                          const res = await appLock.updateTimeout(opt.seconds);
+                          if (!res.ok) {
+                            hapticError();
+                            setLockMessage(res.message);
+                          }
+                        }}
+                        style={[
+                          styles.themeOption,
+                          active ? { backgroundColor: Brand.lime } : null,
+                        ]}>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            fontSize: 11,
+                            fontWeight: active ? '800' : '600',
+                            color: active ? Brand.limeInk : palette.text,
+                          }}>
+                          {opt.shortLabel}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => appLock.lockNow()}
+                style={[
+                  styles.pillBtn,
+                  {
+                    backgroundColor: palette.backgroundElement,
+                    borderColor: palette.borderStrong,
+                    alignSelf: 'flex-start',
+                  },
+                ]}>
+                <ShieldCheck size={14} color={palette.accentText} />
+                <Text style={[styles.pillBtnText, { color: palette.text }]}>Lock now</Text>
+              </Pressable>
+            </>
+          ) : null}
+        </View>
+
         {/* NOTIFICATIONS & ACCESSIBILITY */}
         <Text style={[styles.section, { color: palette.textMuted }]}>NOTIFICATIONS &amp; ACCESSIBILITY</Text>
         <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, gap: 14 }]}>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>Push notifications</Text>
+              <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                {transportLabel} ·{' '}
+                {notifPermission === 'granted'
+                  ? 'Allowed'
+                  : notifPermission === 'denied'
+                    ? 'Blocked in OS settings'
+                    : notifPermission === 'unsupported'
+                      ? 'In-app only'
+                      : 'Permission needed'}
+              </Text>
+            </View>
+            <Switch
+              value={prefs.pushNotificationsEnabled ?? true}
+              onValueChange={(v) => void handleTogglePush(v)}
+              trackColor={{ true: Brand.lime }}
+            />
+          </View>
+
+          {notifPermission === 'denied' ? (
+            <View style={[styles.storageRow, { backgroundColor: palette.warningSoft }]}>
+              <Text style={[styles.cardSub, { color: palette.textSecondary, flex: 1 }]}>
+                Allow notifications in device settings to see alerts in the tray.
+              </Text>
+              <Pressable onPress={() => void Linking.openSettings().catch(() => {})} hitSlop={8}>
+                <Text style={{ fontSize: 12, fontWeight: '800', color: palette.accentText }}>
+                  Open
+                </Text>
+              </Pressable>
+            </View>
+          ) : null}
+
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>Quiet hours</Text>
+              <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                Silence alerts from {prefs.quietStart} to {prefs.quietEnd}
+              </Text>
+            </View>
+            <Switch
+              value={prefs.quietHoursEnabled}
+              onValueChange={(v) => void updatePrefs({ quietHoursEnabled: v })}
+              trackColor={{ true: Brand.lime }}
+            />
+          </View>
+
+          <Pressable
+            onPress={() => {
+              setPushEndpointDraft(savedPushEndpoint ?? '');
+              setPushEndpointOpen(true);
+            }}
+            style={styles.navRow}>
+            <View style={[styles.navLeft, { flex: 1 }]}>
+              <Bell size={18} color={palette.textSecondary} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>
+                  Background push endpoint
+                </Text>
+                <Text numberOfLines={1} style={[styles.cardSub, { color: palette.textMuted }]}>
+                  {savedPushEndpoint
+                    ? savedPushEndpoint
+                    : 'Optional self-hosted ntfy / UnifiedPush URL'}
+                </Text>
+              </View>
+            </View>
+            <ChevronRight size={16} color={palette.textMuted} />
+          </Pressable>
+
+          <View style={styles.rowBetween}>
+            <Pressable
+              disabled={testingPush}
+              onPress={() => void handleSendTestPush()}
+              style={[
+                styles.pillBtn,
+                {
+                  backgroundColor: palette.backgroundElement,
+                  borderColor: palette.borderStrong,
+                  opacity: testingPush ? 0.7 : 1,
+                },
+              ]}>
+              {testingPush ? (
+                <ActivityIndicator size="small" color={palette.accentText} />
+              ) : (
+                <Send size={13} color={palette.accentText} />
+              )}
+              <Text style={[styles.pillBtnText, { color: palette.text }]}>
+                Send test notification
+              </Text>
+            </Pressable>
+          </View>
+
+          {pushStatusMsg ? (
+            <Text style={[styles.cardSub, { color: palette.accentText }]}>{pushStatusMsg}</Text>
+          ) : null}
+
           <View style={styles.switchRow}>
             <View style={{ flex: 1 }}>
               <Text style={[styles.cardTitle, { color: palette.text }]}>Haptic feedback</Text>
@@ -711,6 +1016,56 @@ export default function SettingsScreen() {
               No users are blocked.
             </Text>
           ) : null}
+        </GlassSurface>
+      </BlurredOverlay>
+
+      {/* Optional Background Push Endpoint Overlay */}
+      <BlurredOverlay
+        visible={pushEndpointOpen}
+        onClose={() => setPushEndpointOpen(false)}
+        blurTarget={blurTargetRef}>
+        <GlassSurface
+          variant="deep"
+          borderRadius={26}
+          blurTarget={blurTargetRef}
+          contentStyle={styles.sheet}>
+          <View style={styles.rowBetween}>
+            <Text style={[styles.sheetTitle, { color: palette.text }]}>Background push URL</Text>
+            <Pressable onPress={() => setPushEndpointOpen(false)}>
+              <X size={18} color={palette.textSecondary} />
+            </Pressable>
+          </View>
+          <Text style={[styles.cardSub, { color: palette.textSecondary, lineHeight: 18 }]}>
+            Receive alerts even when Relay is completely closed by pasting a self-hosted ntfy or
+            UnifiedPush topic URL. Leave blank to use built-in Relay alerts only.
+          </Text>
+          <TextInput
+            value={pushEndpointDraft}
+            onChangeText={setPushEndpointDraft}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="https://ntfy.example.com/relay-private-topic"
+            placeholderTextColor={palette.textMuted}
+            style={[
+              styles.input,
+              {
+                color: palette.text,
+                backgroundColor: palette.input,
+                borderColor: palette.borderStrong,
+                fontFamily: Fonts.mono,
+              },
+            ]}
+          />
+          <Pressable
+            disabled={savingEndpoint}
+            onPress={() => void handleSavePushEndpoint()}
+            style={[styles.saveBtn, { backgroundColor: Brand.lime, opacity: savingEndpoint ? 0.7 : 1 }]}>
+            {savingEndpoint ? (
+              <ActivityIndicator size="small" color={Brand.limeInk} />
+            ) : (
+              <Text style={[styles.saveBtnText, { color: Brand.limeInk }]}>Save endpoint</Text>
+            )}
+          </Pressable>
         </GlassSurface>
       </BlurredOverlay>
 

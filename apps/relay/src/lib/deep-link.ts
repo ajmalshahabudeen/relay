@@ -11,6 +11,7 @@ export type ParsedDeepLink =
   | { kind: 'user-invite'; username: string; serverHint?: string }
   | { kind: 'user-id-invite'; userId: string; serverHint?: string }
   | { kind: 'chat'; conversationId: string }
+  | { kind: 'call'; callId: string }
   | { kind: 'unknown' };
 
 const GROUP_CODE_RE = /^[A-Za-z0-9_-]{3,32}$/;
@@ -105,7 +106,7 @@ export function parseRelayDeepLink(rawUrl: string | null | undefined): ParsedDee
   // Build unified token list so custom schemes like `relay://invite/CODE`
   // (where `invite` is parsed as hostname) and `https://host/invite/CODE`
   // both normalize to `['invite', 'CODE']`.
-  const knownHostActions = new Set(['invite', 'join', 'user', 'u', 'id', 'chat']);
+  const knownHostActions = new Set(['invite', 'join', 'user', 'u', 'id', 'chat', 'call']);
   const tokens = knownHostActions.has(hostname) ? [hostname, ...rawSegments] : rawSegments;
   const action = tokens[0]?.toLowerCase() ?? '';
   const arg = tokens[1] ?? '';
@@ -151,6 +152,14 @@ export function parseRelayDeepLink(rawUrl: string | null | undefined): ParsedDee
     return { kind: 'unknown' };
   }
 
+  if (action === 'call') {
+    const rawCallId = (arg || searchParams.get('id') || '').trim();
+    if (rawCallId && SAFE_ID_RE.test(rawCallId)) {
+      return { kind: 'call', callId: rawCallId };
+    }
+    return { kind: 'unknown' };
+  }
+
   return { kind: 'unknown' };
 }
 
@@ -175,6 +184,8 @@ export function deepLinkToInternalPath(parsed: ParsedDeepLink): string | null {
     }
     case 'chat':
       return `/chat/${encodeURIComponent(parsed.conversationId)}`;
+    case 'call':
+      return `/call/${encodeURIComponent(parsed.callId)}`;
     default:
       return null;
   }
@@ -207,6 +218,8 @@ export function deepLinkToInternalHref(parsed: ParsedDeepLink): Href | null {
       };
     case 'chat':
       return { pathname: '/chat/[id]', params: { id: parsed.conversationId } };
+    case 'call':
+      return { pathname: '/call/[id]', params: { id: parsed.callId } };
     default:
       return null;
   }
@@ -238,6 +251,7 @@ export function isDeferredDeepLinkSegment(segment: string | undefined): boolean 
     segment === 'u' ||
     segment === 'id' ||
     segment === 'share' ||
-    segment === 'chat'
+    segment === 'chat' ||
+    segment === 'call'
   );
 }

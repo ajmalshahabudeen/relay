@@ -15,8 +15,14 @@ export async function DELETE(
     return corsJson(request, { error: "Authentication required." }, 401);
   }
   const { sessionId } = await ctx.params;
-  await prisma.session.deleteMany({
-    where: { id: sessionId, userId: session.user.id },
-  });
+  await prisma.$transaction([
+    prisma.pushDevice.updateMany({
+      where: { sessionId, userId: session.user.id },
+      data: { isActive: false },
+    }),
+    prisma.session.deleteMany({
+      where: { id: sessionId, userId: session.user.id },
+    }),
+  ]);
   return corsJson(request, { ok: true, id: sessionId });
 }

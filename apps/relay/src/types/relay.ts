@@ -202,6 +202,7 @@ export type ServiceProbeState = {
 
 export type NotificationPrefs = {
   inAppAlerts: boolean;
+  pushNotificationsEnabled?: boolean;
   hapticsEnabled: boolean;
   autoCheckUpdates?: boolean;
   genericPreviewOnly: boolean;
@@ -213,6 +214,42 @@ export type NotificationPrefs = {
   linkPreviews: boolean;
   fontScale: 'sm' | 'md' | 'lg';
   language: string;
+};
+
+export type PushTransportKind = 'relay_local' | 'unifiedpush' | 'expo' | 'fcm' | 'apns' | 'webpush';
+
+export type PushCapabilities = {
+  enabled: boolean;
+  firebaseRequired: boolean;
+  transports: {
+    relay_ws: { enabled: boolean; configured: boolean; requiresFirebase: boolean };
+    unifiedpush: {
+      enabled: boolean;
+      configured: boolean;
+      requiresFirebase: boolean;
+      defaultServerConfigured?: boolean;
+    };
+    expo: { enabled: boolean; configured: boolean; requiresFirebase: boolean };
+    fcm: { enabled: boolean; configured: boolean; requiresFirebase: boolean };
+    apns: { enabled: boolean; configured: boolean; requiresFirebase: boolean };
+  };
+};
+
+export type PushDeviceInfo = {
+  id: string;
+  deviceKey: string;
+  isCurrent: boolean;
+  platform: 'android' | 'ios' | 'web';
+  transport: PushTransportKind;
+  hasToken: boolean;
+  endpointMasked: string | null;
+  deviceName: string | null;
+  appVersion: string | null;
+  hidePreview: boolean;
+  isActive: boolean;
+  lastSuccessAt: string | null;
+  lastError: string | null;
+  lastSeenAt: string;
 };
 
 export type InAppBanner = {

@@ -52,4 +52,9 @@ export const SECURE_KEYS = {
   sessionToken: 'relay.session.token',
   serverUrl: 'relay.server.url',
   deviceId: 'relay.device.id',
+  appLockEnabled: 'relay.applock.enabled',
+  appLockTimeoutSec: 'relay.applock.timeout',
+  pushEndpoint: 'relay.push.endpoint',
+  pushTransport: 'relay.push.transport',
+  lastNotifyCursor: 'relay.push.cursor',
 } as const;

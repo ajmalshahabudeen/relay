@@ -67,6 +67,21 @@ class Settings(BaseSettings):
     storage_circuit_cooldown_seconds: int = 300
     storage_parallel_workers: int = 4
 
+    # Push notifications (self-hosted Relay WS + optional UnifiedPush/ntfy work with ZERO Firebase;
+    # optional FCM HTTP v1 / APNs / Expo Push drivers activate only when credentials are provided)
+    push_enabled: bool = True
+    push_default_ntfy_url: str = ""
+    push_default_ntfy_token: str = ""
+    push_http_timeout_seconds: float = 8.0
+    fcm_project_id: str = ""
+    fcm_service_account_json: str = ""
+    apns_key_id: str = ""
+    apns_team_id: str = ""
+    apns_bundle_id: str = "app.relay.messenger"
+    apns_private_key: str = ""
+    apns_use_sandbox: bool = False
+    expo_push_access_token: str = ""
+
     # Health monitor, automated backup, and self-healing recovery settings
     backup_dir: str = "/backups"
     backup_interval_seconds: int = 1800
@@ -80,7 +95,7 @@ class Settings(BaseSettings):
     auto_repair_cooldown_seconds: int = 300
     max_repairs_per_hour: int = 3
     required_db_tables: str = (
-        "user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile"
+        "user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,pushDevice"
     )
 
     @property

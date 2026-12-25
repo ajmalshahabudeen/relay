@@ -18,6 +18,7 @@ from app.recovery import (
     repair_postgres_soft,
     repair_redis_soft,
 )
+from app.push import dispatch_push_notification
 from app.storage.orchestrator import (
     delete_cloud_file,
     dispatch_staged_file,
@@ -261,3 +262,19 @@ def sweep_retention_and_spool_task() -> None:
     logger.info("Running 60-day inactivity and orphan spool cleanup sweep")
     result = asyncio.run(sweep_expired_and_orphans())
     logger.info("Cleanup sweep result: %s", result)
+
+
+@dramatiq.actor(max_retries=3, min_backoff=2000, max_backoff=20000)
+def send_push_notification_task(payload: dict[str, Any]) -> None:
+    logger.info(
+        "Dispatching push notification kind=%s targets=%s",
+        payload.get("kind"),
+        len(payload.get("targetUserIds") or []),
+    )
+    result = asyncio.run(dispatch_push_notification(payload))
+    logger.info(
+        "Push dispatch finished: ws=%s remote=%s/%s",
+        result.get("deliveredWs", 0),
+        result.get("remoteSucceeded", 0),
+        result.get("remoteAttempted", 0),
+    )

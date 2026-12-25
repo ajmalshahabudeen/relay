@@ -17,6 +17,12 @@ from pydantic import BaseModel, Field
 from app.broker import create_redis_client, get_job_state, save_job_state
 from app.config import get_settings
 from app.crypto import mask_identifier
+from app.push import (
+    dispatch_push_notification,
+    get_push_capabilities,
+    get_push_stats,
+    validate_push_endpoint,
+)
 from app.realtime import realtime_hub
 from app.recovery import (
     backup_postgres,
@@ -87,6 +93,7 @@ from app.tasks import (
     backup_redis_task,
     delete_cloud_file_task,
     ping_task,
+    send_push_notification_task,
     upload_staged_file_task,
 )
 
@@ -231,6 +238,24 @@ class InternalEventRequest(BaseModel):
     type: str = Field(min_length=1, max_length=128)
     data: dict[str, Any] = Field(default_factory=dict)
     targetUserIds: list[str] | None = None
+
+
+class PushDispatchRequest(BaseModel):
+    kind: Literal["message", "call", "system", "test"] = "message"
+    notificationId: str | None = Field(default=None, max_length=128)
+    senderId: str | None = Field(default=None, max_length=128)
+    conversationId: str | None = Field(default=None, max_length=128)
+    messageId: str | None = Field(default=None, max_length=128)
+    callId: str | None = Field(default=None, max_length=128)
+    targetUserIds: list[str] = Field(default_factory=list, max_length=500)
+    title: str = Field(default="Relay", max_length=120)
+    body: str = Field(default="", max_length=240)
+    ignoreMute: bool = False
+    syncMode: bool = False
+
+
+class PushValidateEndpointRequest(BaseModel):
+    endpoint: str = Field(min_length=1, max_length=1024)
 
 
 @app.get("/")
@@ -435,6 +460,32 @@ async def realtime_websocket(websocket: WebSocket, ticket: str = Query(default="
                         },
                         target_user_ids=[target_user_id, conn.user_id],
                     )
+                    if signal_kind == "invite":
+                        call_kind = (
+                            "video"
+                            if isinstance(payload, dict) and payload.get("kind") == "video"
+                            else "voice"
+                        )
+                        conv_id = (
+                            str(payload.get("conversationId"))
+                            if isinstance(payload, dict) and payload.get("conversationId")
+                            else None
+                        )
+                        push_payload: dict[str, Any] = {
+                            "kind": "call",
+                            "notificationId": call_id,
+                            "senderId": conn.user_id,
+                            "callId": call_id,
+                            "conversationId": conv_id,
+                            "targetUserIds": [target_user_id],
+                            "title": conn.name or "Relay",
+                            "body": f"Incoming {call_kind} call",
+                            "ignoreMute": True,
+                        }
+                        try:
+                            send_push_notification_task.send(push_payload)
+                        except Exception:
+                            asyncio.create_task(dispatch_push_notification(push_payload))
             elif msg_type == "presence.query":
                 await realtime_hub.send_json(
                     conn,
@@ -1384,3 +1435,33 @@ async def media_recipient_heartbeat(recipient_id: str) -> dict[str, Any]:
 @app.post("/internal/media/sweep", dependencies=[Depends(require_ops_token)])
 async def media_trigger_sweep() -> dict[str, Any]:
     return await sweep_expired_and_orphans()
+
+
+# ---------------------------------------------------------------------------
+# Push Notification Service (internal X-Ops-Token protected, Firebase-optional)
+# ---------------------------------------------------------------------------
+
+
+@app.get("/internal/push/status", dependencies=[Depends(require_ops_token)])
+async def push_status() -> dict[str, Any]:
+    return await asyncio.to_thread(get_push_stats)
+
+
+@app.post("/internal/push/validate-endpoint", dependencies=[Depends(require_ops_token)])
+def push_validate_endpoint(body: PushValidateEndpointRequest) -> dict[str, Any]:
+    ok, detail = validate_push_endpoint(body.endpoint)
+    return {"ok": ok, "endpoint": detail if ok else None, "error": None if ok else detail}
+
+
+@app.post("/internal/push/dispatch", dependencies=[Depends(require_ops_token)])
+async def push_dispatch(body: PushDispatchRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    payload = body.model_dump(exclude={"syncMode"})
+    if body.syncMode:
+        return await dispatch_push_notification(payload)
+    try:
+        send_push_notification_task.send(payload)
+        return {"ok": True, "queued": True}
+    except Exception as exc:
+        logger.warning("Push queue unavailable; falling back to inline background dispatch: %s", exc)
+        background_tasks.add_task(dispatch_push_notification, payload)
+        return {"ok": True, "queued": False, "fallback": "background_task"}

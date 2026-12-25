@@ -381,3 +381,30 @@
   - `bunx tsc --noEmit` in `apps/relay` — passed (exit 0).
   - `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
   - `bun run build --filter=relay` — exit 0 (no `build` task defined in `apps/relay/package.json`).
+
+
+[2026-12-25]
+- Request: (1) Add app lock using the device's own security/lockscreen in `apps/relay`, and (2) add push notifications logic across `apps/relay` and `apps/relay-server`, answering whether Firebase is required or if a reliable push service can be built without it.
+- Actions:
+  - Installed `expo-local-authentication@~58.0.3` and `expo-notifications@~58.1.12` in `apps/relay` via `bunx @expo/agent-cli install` (using `bun add`).
+  - Configured `apps/relay/app.json` with `android.permission.POST_NOTIFICATIONS`, `expo-local-authentication` (`faceIDPermission`), and `expo-notifications` (`color: "#A5FB2A"`, `defaultChannel: "relay-messages"`), keeping `minSdkVersion: 27`, `compileSdkVersion: 37`, and `targetSdkVersion: 37`.
+  - App Lock (`apps/relay`):
+    - Extended `src/lib/secure-storage.ts` with app-lock and push keys (`appLockEnabled`, `appLockTimeoutSec`, `pushEndpoint`, `pushTransport`, `lastNotifyCursor`).
+    - Created `src/lib/app-lock.ts` checking `getEnrolledLevelAsync()` (covering PIN/pattern/passcode `SECRET` as well as biometrics) and authenticating via `authenticateAsync` with `disableDeviceFallback: false` and `biometricsSecurityLevel: 'weak'`.
+    - Created `src/providers/app-lock-provider.tsx` (`AppLockProvider`, `useAppLock()`) with immediate cold-start lock, opaque app-switcher privacy veil, OS prompt-jitter guard, configurable auto-lock timer (`Now`, `30s`, `1m`, `5m`, `15m`), verification before enabling/disabling/lengthening timer, missing-lockscreen recovery actions, and sign-out reset.
+  - Push Backend (`packages/db`, `apps/relay-server`):
+    - Added `PushDevice` model (`pushDevice`) to `packages/db/prisma/schema.prisma` and regenerated Prisma Client 7.10.1.
+    - Created `apps/relay-server/backend/app/push.py`: self-hosted-first, Firebase-optional dispatcher supporting always-on `relay_ws`, SSRF-validated `unifiedpush`/ntfy HTTP delivery, opt-in `expo`, optional direct `fcm` HTTP v1 (using `google-auth`, no Firebase SDK), and optional direct `apns` HTTP/2 (ES256 `.p8` JWT via `cryptography` when `h2` is installed), honoring block lists, conversation mutes, `hidePreview`, and auto-deactivating stale tokens.
+    - Updated `backend/app/config.py`, `backend/app/tasks.py` (`send_push_notification_task`), `backend/app/main.py` (`/internal/push/{status,validate-endpoint,dispatch}` and high-priority `call.signal` invite pushes), `compose.yaml`, and `.env.docker.example`.
+    - Added Next.js `/api/client/push/{register,devices,test}/route.ts` and `/api/client/notifications/pending/route.ts`; wired background push dispatch in `conversations/[id]/messages/route.ts` and deactivated `pushDevice` rows on session revocation in `devices/[sessionId]/route.ts`.
+  - Push Client (`apps/relay`):
+    - Extended `src/types/relay.ts` and `src/lib/deep-link.ts` (`relay://call/<id>`).
+    - Created `src/lib/push-notifications.ts` (Expo Go Android remote-token guard, Android channels `relay-messages`/`relay-calls`/`relay-system`, quiet-hours window helper, local OS alerts, UnifiedPush/ntfy + conditional direct FCM/APNs registration, test push, and pending catch-up).
+    - Wired deduplicated `push.notify` handling, pending notification catch-up, registration sync, and sign-out unregister into `src/providers/relay-provider.tsx`, wrapped `_layout.tsx` with `AppLockProvider` and notification-tap deep linking, and added **SECURITY / App lock** and enhanced **Notifications** controls (permission state, quiet hours, optional ntfy/UnifiedPush URL, `Send test notification`) in `src/app/(tabs)/settings.tsx`.
+  - Updated `docs.md` in `packages/db`, `apps/relay-server/backend/app`, `apps/relay-server/app/api/client`, `apps/relay`, and `apps/relay/src/{lib,providers,types,app}`.
+- Verified:
+  - Python `py_compile` on `config.py`, `push.py`, `tasks.py`, `main.py` — exit 0.
+  - `apps/relay`: `bunx tsc --noEmit` — exit 0 (fixed `AppState.currentState` nullable typing); `deep-link.ts` `relay://call/cal_123` check — OK; `expo config --type introspect --json` confirmed `POST_NOTIFICATIONS`, `USE_BIOMETRIC`, `NSFaceIDUsageDescription`, `relay-messages`, and preserved SDK versions `27`/`37`/`37`; `expo export --platform web` — exit 0 (3,910 SSR / 3,841 client modules); `bun run build --filter=relay` — exit 0; `bun run lint --filter=relay` — exit 1 (pre-existing `expo lint` missing ESLint ≥ 8.57.0).
+  - `apps/relay-server`: `bunx tsc --noEmit` — exit 0; `bun run lint --filter=relay-server` — exit 0 (2/2); `bun run build --filter=relay-server` — exit 0 (all 51 routes + Proxy).
+  - Rebuilt & restarted live Kiri Docker stack (`db-push`, `api`, `worker`, `health-monitor`, `web` all healthy; `pushDevice` table created).
+  - Live HTTP & E2E verification passed: `/api/health` 200, `/api/ready` 200, `/api/client/push/devices` 401, `/api/client/notifications/pending` 401, `/api/client/push/register` 405 (GET), `/api/client/push/test` 405 (GET), `/internal/push/status` 401 without token / 200 with token (`firebaseRequired: false`), SSRF allow/block checks (`ntfy.sh` & LAN allowed; public HTTP, `169.254.169.254`, embedded credentials blocked), `hidePreview` masking verified, and live `/internal/push/dispatch` returned `ok: true`.

@@ -115,7 +115,18 @@ services:
       AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
       AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
       MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,pushDevice}
+      PUSH_ENABLED: ${PUSH_ENABLED:-true}
+      PUSH_DEFAULT_NTFY_URL: ${PUSH_DEFAULT_NTFY_URL:-}
+      PUSH_DEFAULT_NTFY_TOKEN: ${PUSH_DEFAULT_NTFY_TOKEN:-}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-app.relay.messenger}
+      APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}
+      APNS_USE_SANDBOX: ${APNS_USE_SANDBOX:-false}
+      EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
       SPOOL_DIR: /spool
       FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
       CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-900}
@@ -170,7 +181,18 @@ services:
       DRAMATIQ_THREADS: ${DRAMATIQ_THREADS:-4}
       BACKUP_DIR: /backups
       BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,pushDevice}
+      PUSH_ENABLED: ${PUSH_ENABLED:-true}
+      PUSH_DEFAULT_NTFY_URL: ${PUSH_DEFAULT_NTFY_URL:-}
+      PUSH_DEFAULT_NTFY_TOKEN: ${PUSH_DEFAULT_NTFY_TOKEN:-}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-app.relay.messenger}
+      APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}
+      APNS_USE_SANDBOX: ${APNS_USE_SANDBOX:-false}
+      EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
       SPOOL_DIR: /spool
       FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
     volumes:
@@ -223,7 +245,18 @@ services:
       AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
       AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
       MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,pushDevice}
+      PUSH_ENABLED: ${PUSH_ENABLED:-true}
+      PUSH_DEFAULT_NTFY_URL: ${PUSH_DEFAULT_NTFY_URL:-}
+      PUSH_DEFAULT_NTFY_TOKEN: ${PUSH_DEFAULT_NTFY_TOKEN:-}
+      FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
+      FCM_SERVICE_ACCOUNT_JSON: ${FCM_SERVICE_ACCOUNT_JSON:-}
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-app.relay.messenger}
+      APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}
+      APNS_USE_SANDBOX: ${APNS_USE_SANDBOX:-false}
+      EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
       SPOOL_DIR: /spool
       FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
       CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-900}
