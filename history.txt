@@ -434,3 +434,26 @@
   - Python `py_compile apps/relay-server/backend/app/main.py` — exit 0.
   - `apps/relay-server`: `bunx tsc --noEmit` — exit 0; `bun run lint --filter=relay-server` & `bun run build --filter=relay-server` — passed (`Tasks: 1 successful, 1 total`, all 51 routes + Proxy built).
   - Grep on `apps/relay/src/app/welcome.tsx` confirmed port numbers appear solely inside the closable `portInfoBanner`.
+
+
+[2026-12-25]
+- Request: Fix WebSocket failure on `https://zoro.perch-krait.ts.net/relay` (`wss://zoro.perch-krait.ts.net/relay/ws`).
+- Root cause: `tailscale serve status` showed `/relay` only proxied to Next.js (`http://127.0.0.1:38490`) with no `/relay/ws` route to FastAPI (`http://127.0.0.1:38491/ws`). Next.js does not handle WebSocket upgrades (`GET /ws` returns `404` and upgrade requests hang until timeout), `/` proxies to a different app (`38466`), and `relay-provider.tsx` had no WS handshake timeout to rotate away from a hanging upgrade request. Meanwhile direct `http://zoro.perch-krait.ts.net:38491/ws` worked (`403` on invalid ticket).
+- Actions:
+  - Added Tailscale Serve proxy route: `tailscale serve --bg --set-path=/relay/ws http://127.0.0.1:38491/ws` (tailnet-only, leaves all other routes intact).
+  - Updated `apps/relay/src/lib/api-client.ts` (`getWsUrlCandidates`) to order candidates as: `wss://host/relay/ws` → `wss://host:38491/ws` → native-only `ws://host:38491/ws` (when no mixed-content browser block applies) → root `wss://host/ws` last (avoiding unrelated apps mounted at `/`).
+  - Updated `apps/relay/src/providers/relay-provider.tsx` with a 5s WebSocket handshake timeout and fast 450ms rotation across untried candidates so hanging proxy upgrades never leave the app stuck on `"Connecting…"`.
+  - Updated `apps/relay/src/lib/docs.md` and `apps/relay/src/providers/docs.md`.
+- Verified:
+  - Live `curl.exe` upgrade check on `https://zoro.perch-krait.ts.net/relay/ws?ticket=invalid` (with `Origin: https://zoro.perch-krait.ts.net`) returned `HTTP/1.1 403 Forbidden` immediately instead of timing out, and `/relay/api/health` returned `200 OK`.
+  - Full live authenticated WSS round-trip over `wss://zoro.perch-krait.ts.net/relay/ws?ticket=<single-use-ticket>` succeeded (`WS_OPEN_OK`, `presence.count`, `welcome`, `pong`, `REAL_TAILSCALE_WSS_OK`).
+  - `apps/relay` `getWsUrlCandidates` unit test (`WS_CANDIDATES_OK`) and `bunx tsc --noEmit` (`exit 0`) passed.
+
+
+[2026-12-25]
+- Request: Update Tailscale Serve commands in `apps/relay-server/README.md`.
+- Actions:
+  - Replaced the starter `create-next-app` boilerplate in `apps/relay-server/README.md` with concise Relay Server instructions (Bun-only dev/launcher commands) and a **Tailscale Serve (HTTPS + WebSocket)** section covering subpath (`/relay` + `/relay/ws`), root (`/` + `/ws`), status/verification/disable commands, `ALLOWED_ORIGINS` tip for browser access, and Relay mobile app URL note.
+  - Updated `apps/relay-server/docs.md`.
+- Verified:
+  - Markdown-only edit; no runtime/source files changed.

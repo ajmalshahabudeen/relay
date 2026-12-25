@@ -100,7 +100,8 @@ export function extractAuthToken(payload: unknown): string | null {
 export function getWsUrlCandidates(
   serverUrl: string,
   wsPort = 38491,
-  override?: string | null
+  override?: string | null,
+  allowInsecureFallback = Platform.OS !== 'web'
 ): string[] {
   const candidates = new Set<string>();
   if (override && override.trim()) {
@@ -126,13 +127,19 @@ export function getWsUrlCandidates(
       parsed.port === '443';
 
     if (isReverseProxied) {
-      // Primary: reverse proxy / Tailscale Serve path (e.g. wss://zoro.perch-krait.ts.net/relay/ws)
+      // 1. Primary: reverse proxy / Tailscale Serve path (e.g. wss://zoro.perch-krait.ts.net/relay/ws)
       candidates.add(`${wsProto}//${parsed.host}${basePath}/ws`);
+      // 2. Direct TLS backend port if exposed alongside web
+      candidates.add(`${wsProto}//${parsed.hostname}:${wsPort}/ws`);
+      // 3. On native apps (no browser mixed-content block), allow plain ws:// directly on wsPort
+      //    (useful on Tailscale WireGuard networks when only the web subpath is proxied).
+      if (allowInsecureFallback && wsProto === 'wss:') {
+        candidates.add(`ws://${parsed.hostname}:${wsPort}/ws`);
+      }
+      // 4. Last resort: root /ws on the same host (avoid hitting an unrelated app at / first)
       if (basePath) {
         candidates.add(`${wsProto}//${parsed.host}/ws`);
       }
-      // Fallback: direct backend port if exposed alongside web
-      candidates.add(`${wsProto}//${parsed.hostname}:${wsPort}/ws`);
     } else {
       // Direct LAN dual-port setup (e.g. http://192.168.1.42:38490 → ws://192.168.1.42:38491/ws)
       candidates.add(`${wsProto}//${parsed.hostname}:${wsPort}/ws`);

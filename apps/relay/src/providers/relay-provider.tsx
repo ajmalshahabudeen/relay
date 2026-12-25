@@ -289,6 +289,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
 
   const socketRef = useRef<WebSocket | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handshakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const pendingPingTsRef = useRef<number | null>(null);
   const pingCountRef = useRef(0);
@@ -790,6 +791,10 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         clearTimeout(reconnectTimerRef.current);
         reconnectTimerRef.current = null;
       }
+      if (handshakeTimerRef.current) {
+        clearTimeout(handshakeTimerRef.current);
+        handshakeTimerRef.current = null;
+      }
       if (pingTimerRef.current) {
         clearInterval(pingTimerRef.current);
         pingTimerRef.current = null;
@@ -804,12 +809,16 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    const scheduleReconnect = () => {
+    const scheduleReconnect = (fastRetry = false) => {
       if (disposed) return;
-      attemptRef.current += 1;
-      const baseDelay = Math.min(15000, 1000 * 1.55 ** Math.min(attemptRef.current, 7));
-      const jitter = baseDelay * (Math.random() * 0.4 - 0.2);
-      const delay = Math.max(800, Math.round(baseDelay + jitter));
+      if (!fastRetry) {
+        attemptRef.current += 1;
+      }
+      const baseDelay = fastRetry
+        ? 450
+        : Math.min(15000, 1000 * 1.55 ** Math.min(attemptRef.current, 7));
+      const jitter = fastRetry ? 0 : baseDelay * (Math.random() * 0.4 - 0.2);
+      const delay = fastRetry ? 450 : Math.max(800, Math.round(baseDelay + jitter));
       setWsStatus('reconnecting');
       reconnectTimerRef.current = setTimeout(() => {
         if (!disposed) {
@@ -853,9 +862,32 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       try {
         const ws = new WebSocket(`${base}?ticket=${encodeURIComponent(ticketRes.data.ticket)}`);
         socketRef.current = ws;
+        let handedOff = false;
+
+        // Fail fast if a reverse proxy hangs a WebSocket upgrade (e.g. /relay/ws hitting Next.js).
+        handshakeTimerRef.current = setTimeout(() => {
+          if (disposed || connectedOnCurrentOpen || handedOff) return;
+          handedOff = true;
+          setWsError('Live updates handshake timed out. Trying alternate route…');
+          try {
+            ws.close();
+          } catch {
+            // Ignore.
+          }
+          if (candidates.length > 1) {
+            wsCandidateIdx = (wsCandidateIdx + 1) % candidates.length;
+            scheduleReconnect(true);
+          } else {
+            scheduleReconnect(false);
+          }
+        }, 5000);
 
         ws.onopen = () => {
-          if (disposed) return;
+          if (disposed || handedOff) return;
+          if (handshakeTimerRef.current) {
+            clearTimeout(handshakeTimerRef.current);
+            handshakeTimerRef.current = null;
+          }
           connectedOnCurrentOpen = true;
           if (hasConnectedOnceRef.current) {
             setReconnectCount((c) => c + 1);
@@ -1073,16 +1105,23 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         };
 
         ws.onclose = () => {
-          if (disposed) return;
+          if (disposed || handedOff) return;
+          handedOff = true;
+          if (handshakeTimerRef.current) {
+            clearTimeout(handshakeTimerRef.current);
+            handshakeTimerRef.current = null;
+          }
           if (pingTimerRef.current) {
             clearInterval(pingTimerRef.current);
             pingTimerRef.current = null;
           }
-          // Try the next WebSocket path candidate (e.g. /relay/ws -> /ws -> :38491/ws) if initial handshake failed.
+          // Try the next WebSocket path candidate immediately if initial handshake failed.
           if (!connectedOnCurrentOpen && candidates.length > 1) {
             wsCandidateIdx = (wsCandidateIdx + 1) % candidates.length;
+            scheduleReconnect(true);
+            return;
           }
-          scheduleReconnect();
+          scheduleReconnect(false);
         };
       } catch (err) {
         setWsError(err instanceof Error ? err.message : 'Could not connect for live updates.');

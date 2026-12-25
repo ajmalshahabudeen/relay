@@ -21,5 +21,5 @@ Only Next.js (`38490`) and FastAPI (`38491`) publish ports externally; PostgreSQ
 - `start-relay-server.bat`: One-click Windows batch launcher that invokes `scripts/start-relay-server.ps1` via `pwsh.exe` or `powershell.exe` with clean pause-on-error handling.
 - `eslint.config.mjs`: ESLint 10 config importing `nextJsConfig` from `@workspace/eslint-config/next-js` (matching `apps/web`).
 - `tsconfig.json`: TypeScript configuration extending `@workspace/typescript-config/nextjs.json` with `@/*` and `@workspace/ui/*` path aliases (matching `apps/web`).
-- `AGENTS.md` / `README.md`: Next.js agent rules and starter README.
+- `AGENTS.md` / `README.md`: Next.js agent rules and Relay Server setup guide (including Tailscale Serve HTTP + `/ws` commands). Updated on 2026-12-25.
 - Subfolders: `app/` (Next.js routes, auth pages, protected dashboard, API handlers), `components/` (providers, auth forms, dashboard shell), `lib/` (Zod schemas, error/redirect helpers, server session DAL), `backend/` (FastAPI + Dramatiq + health monitor), `scripts/` (Windows PowerShell launcher), `public/` (Relay logo & icon assets).
