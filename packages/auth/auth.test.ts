@@ -16,7 +16,7 @@ test("admin auth uses the configured HTTPS origin behind a proxy and still accep
         false,
         auth.options.advanced?.trustedProxyHeaders
       )
-    const port = process.env.PORT || process.env.ADMIN_PORT || "38466"
+    const port = process.env.PORT || process.env.ADMIN_PORT || "38490"
     const headers = new Headers({
       host: `127.0.0.1:${port}`,
       "x-forwarded-host": "device.tailnet.ts.net",
@@ -86,7 +86,7 @@ test("mobile registration creates normal active users and admin panel blocks non
       { name: "Admin", email: "admin@example.com" } as never,
       {
         path: "/sign-up/email",
-        headers: new Headers({ origin: "http://localhost:38466" }),
+        headers: new Headers({ origin: "http://localhost:38490" }),
       } as never
     )
     expect(adminUserResult).toEqual({
@@ -122,7 +122,7 @@ test("mobile registration creates normal active users and admin panel blocks non
     await expect(
       sessionCreateHook!(
         { userId: "u1" } as never,
-        { headers: new Headers({ origin: "http://localhost:38466" }) } as never
+        { headers: new Headers({ origin: "http://localhost:38490" }) } as never
       )
     ).rejects.toThrow("Administrator role is required to access Relay Admin.")
 
@@ -143,7 +143,7 @@ test("mobile registration creates normal active users and admin panel blocks non
     await expect(
       sessionCreateHook!(
         { userId: "u2" } as never,
-        { headers: new Headers({ origin: "http://localhost:38466" }) } as never
+        { headers: new Headers({ origin: "http://localhost:38490" }) } as never
       )
     ).resolves.toBeUndefined()
 

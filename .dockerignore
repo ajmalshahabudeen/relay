@@ -1,0 +1,40 @@
+# VCS and metadata
+.git
+.gitignore
+.github
+*.md
+!packages/*/README.md
+history.txt
+LICENSE
+
+# Dependencies & caches
+**/node_modules
+**/.next
+**/.turbo
+**/out
+**/dist
+**/coverage
+*.tsbuildinfo
+**/*.log
+
+# Environment files and secrets (never send to Docker build context)
+**/.env
+**/.env.*
+!**/.env.example
+
+# Generated artifacts that are rebuilt inside Docker
+packages/db/generated
+packages/db/.agents
+
+# Python local artifacts
+apps/relay-server/backend/.venv
+apps/relay-server/backend/venv
+apps/relay-server/backend/__pycache__
+apps/relay-server/backend/**/__pycache__
+apps/relay-server/backend/**/*.py[cod]
+
+# Unrelated monorepo apps (keep only package.json for bun --frozen-lockfile)
+apps/web/**
+!apps/web/package.json
+apps/relay/**
+!apps/relay/package.json

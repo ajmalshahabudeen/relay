@@ -1,0 +1,7 @@
+# `apps/relay-server/scripts` Documentation
+
+Platform helper scripts invoked by the one-click Relay Server launchers.
+
+## Files & Purposes
+
+- `start-relay-server.ps1`: PowerShell launcher (compatible with PowerShell 7 and Windows PowerShell 5.1) invoked by `../start-relay-server.bat`. Uses `Set-StrictMode -Version Latest` and `try`/`catch`/`finally` error handling to detect/start Kiri, generate CSPRNG secrets in `.env.docker`, check port conflicts (`38490`/`38491`), validate Compose config, build and start containers, verify health/readiness endpoints, and dump diagnostics on failure. Created manually.

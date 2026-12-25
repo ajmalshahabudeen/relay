@@ -26,7 +26,7 @@ export function CommunicationEmail({
   recipientName,
   contentHtml,
   isMarketing = false,
-  unsubscribeUrl = "http://localhost:38466/dashboard",
+  unsubscribeUrl = "http://localhost:38490/dashboard",
 }: CommunicationEmailProps) {
   const currentYear = new Date().getFullYear()
 

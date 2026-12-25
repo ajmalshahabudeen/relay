@@ -1,0 +1,108 @@
+# syntax=docker/dockerfile:1.7
+
+FROM oven/bun:1 AS bun-bin
+
+FROM node:22-bookworm-slim AS base
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ca-certificates openssl \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=bun-bin /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=bun-bin /usr/local/bin/bunx /usr/local/bin/bunx
+
+WORKDIR /app
+
+ENV NEXT_TELEMETRY_DISABLED=1
+
+FROM base AS deps
+
+COPY package.json bun.lock turbo.json ./
+COPY apps/relay/package.json ./apps/relay/package.json
+COPY apps/relay-server/package.json ./apps/relay-server/package.json
+COPY apps/web/package.json ./apps/web/package.json
+COPY packages/auth/package.json ./packages/auth/package.json
+COPY packages/db/package.json ./packages/db/package.json
+COPY packages/eslint-config/package.json ./packages/eslint-config/package.json
+COPY packages/mail/package.json ./packages/mail/package.json
+COPY packages/typescript-config/package.json ./packages/typescript-config/package.json
+COPY packages/ui/package.json ./packages/ui/package.json
+
+# Skip postinstall here because packages/db/prisma/schema.prisma is copied in the builder stage.
+RUN bun install --frozen-lockfile --ignore-scripts
+
+FROM deps AS builder
+
+COPY packages ./packages
+COPY apps/relay-server ./apps/relay-server
+
+ARG DATABASE_URL=postgresql://relay:relay@postgres:5432/relay?schema=public
+ARG BETTER_AUTH_SECRET=build-time-placeholder-secret-32chars!!
+ARG BETTER_AUTH_URL=http://localhost:38490
+ARG NEXT_PUBLIC_BETTER_AUTH_URL=http://localhost:38490
+
+ENV DATABASE_URL=${DATABASE_URL} \
+    BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET} \
+    BETTER_AUTH_URL=${BETTER_AUTH_URL} \
+    NEXT_PUBLIC_BETTER_AUTH_URL=${NEXT_PUBLIC_BETTER_AUTH_URL} \
+    NODE_ENV=production
+
+RUN cd packages/db && \
+    PRISMA_BIN="./node_modules/prisma/build/index.js" && \
+    if [ ! -f "$PRISMA_BIN" ]; then PRISMA_BIN="../../node_modules/prisma/build/index.js"; fi && \
+    node "$PRISMA_BIN" generate --config prisma7.config.ts
+
+RUN bun run build --filter=relay-server
+
+# Remove any env files accidentally copied into Next.js standalone output.
+RUN rm -f \
+    apps/relay-server/.next/standalone/.env \
+    apps/relay-server/.next/standalone/.env.production \
+    apps/relay-server/.next/standalone/apps/relay-server/.env \
+    apps/relay-server/.next/standalone/apps/relay-server/.env.production
+
+FROM builder AS migrator
+
+WORKDIR /app/packages/db
+
+ENV NODE_ENV=production
+
+CMD ["sh", "-c", "PRISMA_BIN='./node_modules/prisma/build/index.js'; if [ ! -f \"$PRISMA_BIN\" ]; then PRISMA_BIN='../../node_modules/prisma/build/index.js'; fi; exec node \"$PRISMA_BIN\" db push --config prisma7.config.ts"]
+
+FROM deps AS dev
+
+COPY packages ./packages
+COPY apps/relay-server ./apps/relay-server
+
+ENV NODE_ENV=development \
+    HOSTNAME=0.0.0.0 \
+    PORT=38490
+
+EXPOSE 38490
+
+CMD ["sh", "-c", "cd /app/packages/db && PRISMA_BIN='./node_modules/prisma/build/index.js' && if [ ! -f \"$PRISMA_BIN\" ]; then PRISMA_BIN='../../node_modules/prisma/build/index.js'; fi && node \"$PRISMA_BIN\" generate --config prisma7.config.ts && cd /app/apps/relay-server && exec bun run next dev --hostname 0.0.0.0 --port ${PORT:-38490}"]
+
+FROM node:22-bookworm-slim AS runner
+
+WORKDIR /app
+
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    HOSTNAME=0.0.0.0 \
+    PORT=38490
+
+RUN groupadd --system --gid 10001 nodejs \
+    && useradd --system --uid 10001 --gid nodejs --no-create-home nextjs
+
+COPY --from=builder --chown=nextjs:nodejs /app/apps/relay-server/public ./apps/relay-server/public
+COPY --from=builder --chown=nextjs:nodejs /app/apps/relay-server/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/apps/relay-server/.next/static ./apps/relay-server/.next/static
+
+USER nextjs
+
+EXPOSE 38490
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=20s --retries=5 \
+    CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || '38490') + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
+CMD ["node", "apps/relay-server/server.js"]

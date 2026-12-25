@@ -25,7 +25,7 @@ const hasGoogleOAuth =
   Boolean(process.env.GOOGLE_CLIENT_ID?.trim()) &&
   Boolean(process.env.GOOGLE_CLIENT_SECRET?.trim())
 
-const adminPort = process.env.PORT || process.env.ADMIN_PORT || "38466"
+const adminPort = process.env.PORT || process.env.ADMIN_PORT || "38490"
 const adminUrl = process.env.BETTER_AUTH_URL?.trim()
 
 const rfc1918LanHosts = [

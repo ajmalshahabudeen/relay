@@ -13,7 +13,7 @@ function resolveAuthBaseUrl(): string {
   if (typeof window !== "undefined" && window.location?.origin) {
     return window.location.origin;
   }
-  return process.env.NEXT_PUBLIC_BETTER_AUTH_URL || "http://localhost:38466";
+  return process.env.NEXT_PUBLIC_BETTER_AUTH_URL || "http://localhost:38490";
 }
 
 export const authClient = createAuthClient({

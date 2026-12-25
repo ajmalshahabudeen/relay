@@ -1,0 +1,38 @@
+services:
+  api:
+    environment:
+      ENVIRONMENT: development
+      LOG_LEVEL: DEBUG
+    command:
+      [
+        "sh",
+        "-c",
+        "exec uvicorn app.main:app --host $${API_HOST:-0.0.0.0} --port $${API_PORT:-38491} --reload",
+      ]
+    volumes:
+      - ./backend/app:/app/app
+
+  worker:
+    environment:
+      ENVIRONMENT: development
+      LOG_LEVEL: DEBUG
+    volumes:
+      - ./backend/app:/app/app
+
+  web:
+    build:
+      target: dev
+    image: relay-server-web-dev:local
+    environment:
+      NODE_ENV: development
+      WATCHPACK_POLLING: "true"
+    volumes:
+      - ./app:/app/apps/relay-server/app
+      - ./public:/app/apps/relay-server/public
+      - ./next.config.ts:/app/apps/relay-server/next.config.ts
+      - ../../packages/auth:/app/packages/auth
+      - ../../packages/db/index.ts:/app/packages/db/index.ts
+      - ../../packages/db/prisma:/app/packages/db/prisma
+      - ../../packages/mail:/app/packages/mail
+      - ../../packages/ui/src:/app/packages/ui/src
+      - /app/apps/relay-server/.next

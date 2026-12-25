@@ -99,3 +99,26 @@
   - Verified:
     - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
     - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
+
+
+[2026-12-25]
+- Request: Set up Docker files for `apps/relay-server` (with `packages/db`, `packages/auth`, `packages/mail`, `packages/ui`) targeting Kiri (`https://docs.runkiri.com/`), add one-click launchers (`run-relay-server.sh` and `start-relay-server.bat`) with robust error handling, add FastAPI + Redis + Dramatiq + PostgreSQL backend, and expose ONLY Next.js (`38490`) and FastAPI (`38491`) externally.
+- User decisions confirmed:
+  - Wire `@workspace/db`, `@workspace/auth`, `@workspace/mail`, and `@workspace/ui` into `apps/relay-server` (deps, `/api/auth/[...all]`, `/api/health`, `/api/ready`, auto `prisma db push`).
+  - Keep everything inside `apps/relay-server/` (`backend/`, `compose.yaml`, `compose.dev.yaml`, `Dockerfile.web`, `run-relay-server.sh`, `start-relay-server.bat`, `scripts/start-relay-server.ps1`).
+  - Default to production standalone mode with `--dev`, `--rebuild`, `--no-build`, `--down`, `--logs`, `--status`, `--help` flags.
+  - Update leftover template defaults (`38466` → `38490`, `5067`/`mirelune` → `5432`/`relay`, `Mirelune` → `Relay`) in `packages/auth`, `packages/db`, and `packages/mail` without touching existing `.env` secrets.
+- Actions:
+  - Shared packages: updated fallback ports/DB/branding in `packages/auth/auth.ts`, `auth-client.ts`, `auth.test.ts`, `.env.example`, `packages/db/index.ts`, `.env.example`, `packages/mail/.env.example`, and `packages/mail/templates/communication.tsx`; updated `packages/db/docs.md`, `packages/auth/docs.md`, and `packages/mail/docs.md`.
+  - Next.js app (`apps/relay-server`): added workspace deps and port `38490` / `typecheck` scripts in `package.json`, ran `bun install`, configured `output: "standalone"`, `outputFileTracingRoot`, `transpilePackages`, and `serverExternalPackages` in `next.config.ts`, updated `app/layout.tsx` metadata, added `app/api/auth/[...all]/route.ts`, `app/api/health/route.ts`, and `app/api/ready/route.ts`.
+  - Python backend (`apps/relay-server/backend`): created `pyproject.toml`, `requirements.txt`, `Dockerfile` (non-root `python:3.12-slim` shared by `api` and `worker`), `.dockerignore`, and `app/{__init__.py,config.py,broker.py,tasks.py,main.py}` with Prisma `?schema=` stripping for `psycopg`, Redis-backed Dramatiq broker, `/health`, `/ready`, `POST /jobs/ping`, and `GET /jobs/{job_id}`.
+  - Docker & Kiri Compose: created root `.dockerignore`, `apps/relay-server/Dockerfile.web` (`base`, `deps`, `builder`, `migrator`, `dev`, `runner` targets using Node 22 + Bun), `compose.yaml` (strictly publishing only `38490` and `38491`; internal-only `postgres`, `redis` with AOF + password auth, `worker`, and one-shot `db-push`), `compose.dev.yaml`, and `.env.docker.example`.
+  - One-click launchers: created `apps/relay-server/run-relay-server.sh` (LF, `ERR`/`INT`/`TERM` traps, Kiri detection/auto-start, CSPRNG secret generation, port-conflict checks, diagnostics), `start-relay-server.bat` (CRLF), and `scripts/start-relay-server.ps1` (`Set-StrictMode`, `try`/`catch`/`finally`, PowerShell 5.1 & 7+ compatible).
+  - Created `docs.md` in `apps/relay-server`, `apps/relay-server/app`, `apps/relay-server/backend`, `apps/relay-server/backend/app`, and `apps/relay-server/scripts`.
+- Verified:
+  - PowerShell AST parse, Python `py_compile`, and `bash -n` syntax checks passed.
+  - `bun test packages/auth/auth.test.ts` — 2 pass, 0 fail (27 assertions).
+  - `bun run lint --filter=relay-server` — passed (`@workspace/ui:lint` + `relay-server:lint`).
+  - `bun run build --filter=relay-server` — passed (Next.js 16.5.3 Turbopack standalone output built all 5 routes).
+  - Launched live via `apps/relay-server/start-relay-server.bat --no-pause` on Kiri (`kiri` context, engine 28.0.0): built `relay-server-backend:local` (62.7 MB), `relay-server-web:local` (102 MB), and `relay-server-migrator:local`; `postgres`, `redis`, `worker`, `api`, and `web` all healthy; `db-push` exited 0 and created all 9 Better Auth tables; verified ONLY `38490` and `38491` are published externally; verified `/`, `/api/health`, `/api/ready`, `/api/auth/get-session`, `/health`, `/ready`, and end-to-end Dramatiq job execution (`POST /jobs/ping` → `completed`).
+  - `bash apps/relay-server/run-relay-server.sh --status` — exited 0 and confirmed all containers and endpoints.

@@ -1,0 +1,18 @@
+[project]
+name = "relay-server-backend"
+version = "0.1.0"
+description = "Relay self-hosted FastAPI and Dramatiq Python backend"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115.12,<1.0.0",
+    "uvicorn[standard]>=0.34.0,<1.0.0",
+    "dramatiq[redis]>=1.17.1,<2.0.0",
+    "redis>=5.2.1,<6.0.0",
+    "psycopg[binary]>=3.2.6,<4.0.0",
+    "pydantic-settings>=2.8.1,<3.0.0",
+    "httpx>=0.28.1,<1.0.0",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

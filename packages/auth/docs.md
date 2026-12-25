@@ -1,6 +1,6 @@
 # `packages/auth` (`@workspace/auth`) Documentation
 
-Shared Better Auth configuration and React client used by Relay apps (`apps/admin`).
+Shared Better Auth configuration and React client used by Relay apps (including `apps/relay-server`).
 
 ## Files & Purposes
 
@@ -8,7 +8,7 @@ Shared Better Auth configuration and React client used by Relay apps (`apps/admi
 - `index.ts`: Re-exports `auth` (`./auth.ts`) and `authClient` (`./auth-client.ts`).
 - `cookies.ts`: Re-exports `getSessionCookie` from `better-auth/cookies` so apps do not depend on `better-auth` directly.
 - `next-js.ts`: Re-exports `toNextJsHandler` from `better-auth/next-js` for Next.js API route handlers.
-- `auth.ts`: Server Better Auth instance backed by PostgreSQL via Prisma (`@workspace/db`) and SMTP email delivery via `@workspace/mail`. Enables email/password (`autoSignIn: false`), conditional Google OAuth, `expo()` (`@better-auth/expo`), `admin`, `passkey`, `username`, `organization`, `twoFactor`, `lastLoginMethod`, `haveIBeenPwned`, `emailOTP`, and `nextCookies`. Trusts private LAN hosts on the admin port and Expo schemes (`relay://`, `exp://`). Marks Expo/mobile sign-ups (including Google OAuth via `addOAuthServerContext` / `getOAuthState`) to create active normal listener accounts (`role: "user"`, `banned: false`) even if zero users exist, prevents non-admin (`role !== "admin"`) users from creating Admin Web sessions while permitting any non-banned user (normal users or admins) to sign in from the mobile app, and preserves first-user auto-admin + pending-approval gating (`banned: true`) for Admin Web sign-ups.
-- `auth-client.ts`: Client-side Better Auth React client with matching client plugins and dynamic browser origin resolution.
-- `auth.test.ts`: Bun unit tests verifying trusted proxy/LAN/Expo origins, host validation, normal mobile user creation, admin panel role gating, and mobile access for both normal users and admins.
-- `.env` / `.env.example`: Environment config and placeholder template for Better Auth secret/URL and optional Google OAuth keys.
+- `auth.ts`: Server Better Auth instance backed by PostgreSQL via Prisma (`@workspace/db`) and SMTP email delivery via `@workspace/mail`. Defaults port to `38490` (`process.env.PORT || process.env.ADMIN_PORT || "38490"`). Trusts `localhost`, `127.0.0.1`, `*.kiri.local`, private LAN hosts on the server port, and Expo schemes (`relay://`, `exp://`). Enables email/password (`autoSignIn: false`), conditional Google OAuth, `expo()`, `admin`, `passkey`, `username`, `organization`, `twoFactor`, `lastLoginMethod`, `haveIBeenPwned`, `emailOTP`, and `nextCookies`.
+- `auth-client.ts`: Client-side Better Auth React client with matching client plugins and dynamic browser origin resolution (fallback `http://localhost:38490`).
+- `auth.test.ts`: Bun unit tests verifying trusted proxy/LAN/Expo origins, host validation, normal mobile user creation, admin panel role gating, and mobile access for both normal users and admins (updated to default port `38490`).
+- `.env` / `.env.example`: Environment config (local `.env` untouched) and placeholder template targeting `http://localhost:38490`.
