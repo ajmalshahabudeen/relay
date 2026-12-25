@@ -27,7 +27,11 @@ export function normalizeServerHint(raw: string | null | undefined): string | un
       return undefined;
     }
     if (!parsed.hostname) return undefined;
-    return parsed.origin.replace(/\/+$/, '');
+    const basePath =
+      parsed.pathname && parsed.pathname !== '/'
+        ? parsed.pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '')
+        : '';
+    return `${parsed.origin}${basePath}`.replace(/\/+$/, '');
   } catch {
     return undefined;
   }

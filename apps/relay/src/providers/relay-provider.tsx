@@ -11,7 +11,7 @@ import {
 import { AppState } from 'react-native';
 
 import { relayDb } from '@/db/database';
-import { deriveWsBaseUrl, extractAuthToken, relayFetch } from '@/lib/api-client';
+import { extractAuthToken, getWsUrlCandidates, relayFetch } from '@/lib/api-client';
 import { isAppCurrentlyLocked } from '@/lib/app-lock';
 import { generateClientId } from '@/lib/format';
 import { setHapticsEnabled } from '@/lib/haptics';
@@ -782,6 +782,8 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     }
 
     let disposed = false;
+    let wsCandidateIdx = 0;
+    let connectedOnCurrentOpen = false;
 
     const cleanupSocket = () => {
       if (reconnectTimerRef.current) {
@@ -834,11 +836,18 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      const base = deriveWsBaseUrl(
+      const candidates = getWsUrlCandidates(
         serverUrl,
         ticketRes.data.wsPort || 38491,
         ticketRes.data.wsUrlOverride
       );
+      const base = candidates[wsCandidateIdx % Math.max(1, candidates.length)] ?? '';
+      if (!base) {
+        setWsError('Could not determine live updates address.');
+        scheduleReconnect();
+        return;
+      }
+      connectedOnCurrentOpen = false;
       setWsUrl(base);
 
       try {
@@ -847,6 +856,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
 
         ws.onopen = () => {
           if (disposed) return;
+          connectedOnCurrentOpen = true;
           if (hasConnectedOnceRef.current) {
             setReconnectCount((c) => c + 1);
           }
@@ -1067,6 +1077,10 @@ export function RelayProvider({ children }: { children: ReactNode }) {
           if (pingTimerRef.current) {
             clearInterval(pingTimerRef.current);
             pingTimerRef.current = null;
+          }
+          // Try the next WebSocket path candidate (e.g. /relay/ws -> /ws -> :38491/ws) if initial handshake failed.
+          if (!connectedOnCurrentOpen && candidates.length > 1) {
+            wsCandidateIdx = (wsCandidateIdx + 1) % candidates.length;
           }
           scheduleReconnect();
         };

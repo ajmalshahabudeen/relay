@@ -72,7 +72,8 @@
           "android": {
             "minSdkVersion": 27,
             "compileSdkVersion": 37,
-            "targetSdkVersion": 37
+            "targetSdkVersion": 37,
+            "usesCleartextTraffic": true
           }
         }
       ],

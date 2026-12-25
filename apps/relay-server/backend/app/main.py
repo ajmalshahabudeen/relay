@@ -193,9 +193,10 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
     allow_origin_regex=(
-        r"^https?://(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+        r"^(https?://(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
         r"192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|"
-        r"[a-zA-Z0-9-]+\.local)(:\d{1,5})?$"
+        r"100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|"
+        r"[a-zA-Z0-9-]+\.local)|https://([a-zA-Z0-9-]+\.)*ts\.net)(:\d{1,5})?$"
     ),
     allow_credentials=True,
     allow_methods=["*"],

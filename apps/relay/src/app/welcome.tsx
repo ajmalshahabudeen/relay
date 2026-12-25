@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Eye,
   EyeOff,
+  Info,
   Loader2,
   Mail,
   Radar,
@@ -15,6 +16,7 @@ import {
   ShieldCheck,
   UserPlus,
   WifiOff,
+  X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
@@ -53,8 +55,9 @@ import { isValidUsername } from '@/lib/format';
 import { hapticError, hapticSelection, hapticSuccess } from '@/lib/haptics';
 import {
   DEFAULT_SERVER_PORT,
-  normalizeServerUrl,
-  probeRelayServer,
+  DEFAULT_WS_PORT,
+  formatServerDisplay,
+  probeManualRelayServer,
   scanPrivateNetworkForRelay,
   type ScanProgress,
 } from '@/lib/server-scanner';
@@ -166,6 +169,7 @@ export default function WelcomeScreen() {
   const [manualTesting, setManualTesting] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [showManual, setShowManual] = useState(false);
+  const [showPortInfo, setShowPortInfo] = useState(true);
   const scanAbortRef = useRef<AbortController | null>(null);
 
   // Single-field form state
@@ -243,7 +247,7 @@ export default function WelcomeScreen() {
       if (res.found.length === 0) {
         setShowManual(true);
         setScanError(
-          `No Relay server responded on port ${DEFAULT_SERVER_PORT}. Enter your server IP or address below.`
+          'No Relay server was found automatically. Enter your server IP or web address below.'
         );
       } else {
         hapticSuccess();
@@ -280,22 +284,22 @@ export default function WelcomeScreen() {
   };
 
   const handleVerifyManualServer = async () => {
-    const normalized = normalizeServerUrl(manualInput, DEFAULT_SERVER_PORT);
-    if (!normalized) {
-      setScanError('Enter a server IP or URL (for example 192.168.1.25).');
+    const trimmed = manualInput.trim();
+    if (!trimmed) {
+      setScanError('Enter a server IP or web address (for example 192.168.1.42 or https://your-host/relay).');
       return;
     }
     setManualTesting(true);
     setScanError(null);
-    const probe = await probeRelayServer(normalized, 3500);
+    const result = await probeManualRelayServer(trimmed, 8000);
     setManualTesting(false);
-    if (!probe) {
-      setScanError(
-        `Could not reach Relay at ${normalized}. Confirm the server is running on port ${DEFAULT_SERVER_PORT} and your device is on the same private network.`
-      );
+    if (!result.ok) {
+      const targetLabel = result.url || trimmed;
+      setScanError(`Could not reach ${targetLabel}. ${result.reason}`);
       hapticError();
       return;
     }
+    const probe = result.server;
     setDiscovered((prev) => {
       const rest = prev.filter((s) => s.url !== probe.url);
       return [probe, ...rest];
@@ -691,12 +695,12 @@ export default function WelcomeScreen() {
                 </Text>
                 <Text style={[styles.heroSub, { color: palette.textSecondary }]}>
                   {scanning
-                    ? `Looking for port ${DEFAULT_SERVER_PORT}${
+                    ? `Looking for your Relay server${
                         scanProgress?.subnetLabel ? ` on ${scanProgress.subnetLabel}` : ''
                       }…`
                     : discovered.length > 0
-                      ? `Tap a server below to connect on your private network.`
-                      : `Auto-scan checked port ${DEFAULT_SERVER_PORT}. Add the server IP address to continue.`}
+                      ? 'Tap a server below to connect.'
+                      : 'Enter your server IP or public web address to continue.'}
                 </Text>
 
                 {scanning ? (
@@ -719,7 +723,7 @@ export default function WelcomeScreen() {
                     </View>
                     <View style={styles.scanRow}>
                       <Text style={[styles.scanHint, { color: palette.textMuted, fontFamily: Fonts.mono }]}>
-                        {scanProgress?.scanned ?? 0}/{scanProgress?.total ?? 0} devices · port {DEFAULT_SERVER_PORT}
+                        {scanProgress?.scanned ?? 0}/{scanProgress?.total ?? 0} checked
                       </Text>
                       <Pressable
                         onPress={() => {
@@ -752,8 +756,8 @@ export default function WelcomeScreen() {
                             <Server size={20} color={palette.accentText} strokeWidth={2.2} />
                           </View>
                           <View style={{ flex: 1, gap: 2 }}>
-                            <Text style={[styles.serverHost, { color: palette.text, fontFamily: Fonts.mono }]}>
-                              {srv.host}:{srv.port}
+                            <Text numberOfLines={1} style={[styles.serverHost, { color: palette.text, fontFamily: Fonts.mono }]}>
+                              {formatServerDisplay(srv.url)}
                             </Text>
                             <Text style={[styles.serverMetaText, { color: palette.textSecondary }]}>
                               Healthy · {srv.latencyMs} ms response
@@ -779,7 +783,7 @@ export default function WelcomeScreen() {
                       <View style={styles.manualHeader}>
                         <WifiOff size={16} color={palette.textSecondary} />
                         <Text style={[styles.manualLabel, { color: palette.text }]}>
-                          Server address (port {DEFAULT_SERVER_PORT})
+                          Server address
                         </Text>
                       </View>
                       <TextInput
@@ -788,7 +792,7 @@ export default function WelcomeScreen() {
                           setManualInput(t);
                           setScanError(null);
                         }}
-                        placeholder={`192.168.1.42 or http://host:${DEFAULT_SERVER_PORT}`}
+                        placeholder="192.168.1.42 or https://your-host/relay"
                         placeholderTextColor={palette.textMuted}
                         autoCapitalize="none"
                         autoCorrect={false}
@@ -816,7 +820,7 @@ export default function WelcomeScreen() {
                                 if (isSubnet) {
                                   void startScan(chip);
                                 } else {
-                                  setManualInput(`http://${chip}:${DEFAULT_SERVER_PORT}`);
+                                  setManualInput(chip);
                                 }
                               }}
                               style={[
@@ -886,6 +890,32 @@ export default function WelcomeScreen() {
                         </Text>
                       </Pressable>
                     ) : null}
+                  </View>
+                ) : null}
+
+                {showPortInfo ? (
+                  <View
+                    style={[
+                      styles.portInfoBanner,
+                      {
+                        backgroundColor: palette.backgroundElement,
+                        borderColor: palette.border,
+                      },
+                    ]}>
+                    <Info size={15} color={palette.accentText} />
+                    <Text style={[styles.portInfoText, { color: palette.textSecondary }]}>
+                      Default ports: {DEFAULT_SERVER_PORT} (app) · {DEFAULT_WS_PORT} (live updates).
+                      Public HTTPS URLs don&apos;t need a port.
+                    </Text>
+                    <Pressable
+                      onPress={() => {
+                        hapticSelection();
+                        setShowPortInfo(false);
+                      }}
+                      hitSlop={8}
+                      accessibilityLabel="Close port info">
+                      <X size={15} color={palette.textMuted} />
+                    </Pressable>
                   </View>
                 ) : null}
               </Animated.View>
@@ -1584,6 +1614,22 @@ const styles = StyleSheet.create({
   },
   scanHint: {
     fontSize: 11,
+  },
+  portInfoBanner: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    marginTop: 6,
+  },
+  portInfoText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 17,
   },
   linkText: {
     fontSize: 13,

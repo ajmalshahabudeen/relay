@@ -52,11 +52,28 @@ const hasGoogleOAuth = hasGoogleOAuthConfigured()
 const adminPort = process.env.PORT || process.env.ADMIN_PORT || "38490"
 const adminUrl = process.env.BETTER_AUTH_URL?.trim()
 
+const configuredAllowedOrigins = (process.env.ALLOWED_ORIGINS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean)
+  .flatMap((entry) => {
+    try {
+      return [new URL(entry).origin]
+    } catch {
+      return []
+    }
+  })
+
 const rfc1918LanHosts = [
   `10.*.*.*:${adminPort}`,
   `192.168.*.*:${adminPort}`,
   ...Array.from({ length: 16 }, (_, idx) => `172.${16 + idx}.*.*:${adminPort}`),
+  `100.*.*.*:${adminPort}`,
   `*.local:${adminPort}`,
+]
+
+const tailscaleAndPublicHosts = [
+  ...configuredAllowedOrigins.map((origin) => new URL(origin).host),
 ]
 
 const webTrustedOrigins = [
@@ -64,10 +81,14 @@ const webTrustedOrigins = [
   `http://127.0.0.1:${adminPort}`,
   "http://*.kiri.local",
   "https://*.kiri.local",
+  ...configuredAllowedOrigins,
   ...(adminUrl ? [new URL(adminUrl).origin] : []),
 ]
 
-const lanTrustedOrigins = rfc1918LanHosts.map((host) => `http://${host}`)
+const lanTrustedOrigins = [
+  ...rfc1918LanHosts.map((host) => `http://${host}`),
+  ...rfc1918LanHosts.map((host) => `https://${host}`),
+]
 
 const mobileTrustedOrigins = [
   "relay://",
@@ -82,16 +103,25 @@ const mobileTrustedOrigins = [
 ]
 
 const trustedOrigins = [
-  ...webTrustedOrigins,
-  ...lanTrustedOrigins,
-  ...mobileTrustedOrigins,
+  ...new Set([
+    ...webTrustedOrigins,
+    ...lanTrustedOrigins,
+    ...mobileTrustedOrigins,
+  ]),
 ]
 
 const allowedHosts = [
   ...new Set([
-    ...webTrustedOrigins.map((origin) => new URL(origin).host),
+    ...webTrustedOrigins.map((origin) => {
+      try {
+        return new URL(origin).host
+      } catch {
+        return origin.replace(/^https?:\/\//i, "")
+      }
+    }),
     `*.kiri.local:${adminPort}`,
     ...rfc1918LanHosts,
+    ...tailscaleAndPublicHosts,
   ]),
 ]
 

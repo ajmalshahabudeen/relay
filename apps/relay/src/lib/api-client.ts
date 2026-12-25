@@ -97,12 +97,54 @@ export function extractAuthToken(payload: unknown): string | null {
   return null;
 }
 
-export function deriveWsBaseUrl(serverUrl: string, wsPort = 38491, override?: string | null): string {
-  if (override) {
-    return override.replace(/\/+$/, '');
+export function getWsUrlCandidates(
+  serverUrl: string,
+  wsPort = 38491,
+  override?: string | null
+): string[] {
+  const candidates = new Set<string>();
+  if (override && override.trim()) {
+    candidates.add(override.trim().replace(/\/+$/, ''));
   }
+
   const normalized = normalizeServerUrl(serverUrl);
-  const parsed = new URL(normalized);
-  const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${wsProto}//${parsed.hostname}:${wsPort}/ws`;
+  if (!normalized) return [...candidates];
+
+  try {
+    const parsed = new URL(normalized);
+    const wsProto = parsed.protocol === 'https:' ? 'wss:' : 'ws:';
+    const basePath =
+      parsed.pathname && parsed.pathname !== '/'
+        ? parsed.pathname.replace(/\/{2,}/g, '/').replace(/\/+$/, '')
+        : '';
+
+    const isReverseProxied =
+      parsed.protocol === 'https:' ||
+      basePath.length > 0 ||
+      parsed.port === '' ||
+      parsed.port === '80' ||
+      parsed.port === '443';
+
+    if (isReverseProxied) {
+      // Primary: reverse proxy / Tailscale Serve path (e.g. wss://zoro.perch-krait.ts.net/relay/ws)
+      candidates.add(`${wsProto}//${parsed.host}${basePath}/ws`);
+      if (basePath) {
+        candidates.add(`${wsProto}//${parsed.host}/ws`);
+      }
+      // Fallback: direct backend port if exposed alongside web
+      candidates.add(`${wsProto}//${parsed.hostname}:${wsPort}/ws`);
+    } else {
+      // Direct LAN dual-port setup (e.g. http://192.168.1.42:38490 → ws://192.168.1.42:38491/ws)
+      candidates.add(`${wsProto}//${parsed.hostname}:${wsPort}/ws`);
+      candidates.add(`${wsProto}//${parsed.host}/ws`);
+    }
+  } catch {
+    // Ignore malformed serverUrl.
+  }
+
+  return [...candidates];
+}
+
+export function deriveWsBaseUrl(serverUrl: string, wsPort = 38491, override?: string | null): string {
+  return getWsUrlCandidates(serverUrl, wsPort, override)[0] ?? '';
 }

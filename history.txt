@@ -408,3 +408,29 @@
   - `apps/relay-server`: `bunx tsc --noEmit` — exit 0; `bun run lint --filter=relay-server` — exit 0 (2/2); `bun run build --filter=relay-server` — exit 0 (all 51 routes + Proxy).
   - Rebuilt & restarted live Kiri Docker stack (`db-push`, `api`, `worker`, `health-monitor`, `web` all healthy; `pushDevice` table created).
   - Live HTTP & E2E verification passed: `/api/health` 200, `/api/ready` 200, `/api/client/push/devices` 401, `/api/client/notifications/pending` 401, `/api/client/push/register` 405 (GET), `/api/client/push/test` 405 (GET), `/internal/push/status` 401 without token / 200 with token (`firebaseRequired: false`), SSRF allow/block checks (`ntfy.sh` & LAN allowed; public HTTP, `169.254.169.254`, embedded credentials blocked), `hidePreview` masking verified, and live `/internal/push/dispatch` returned `ok: true`.
+
+
+[2026-12-25]
+- Request: Fix server connection issues in `apps/relay`: (1) production installed APK failing to connect to plain LAN server IP even though phone browser works, (2) connecting to Tailscale / public HTTPS & subpath URLs like `https://zoro.perch-krait.ts.net/relay` or `https://zoro.perch-krait.ts.net`, and (3) remove inline port-number UI text and show default ports only as a single closable info notice.
+- Actions:
+  - Production Android HTTP fix (`apps/relay/app.json`): Enabled `usesCleartextTraffic: true` in `expo-build-properties.android` (keeping `minSdkVersion: 27`, `compileSdkVersion: 37`, `targetSdkVersion: 37`) so release APKs can reach plain `http://` LAN servers instead of Android 9+ blocking cleartext traffic by default.
+  - Subpath/HTTPS/Tailscale URL & multi-candidate probing (`apps/relay/src/lib/server-scanner.ts`):
+    - Rewrote `normalizeServerUrl()` to preserve `https://`, custom ports, and reverse-proxy subpaths (`/relay`), strip pasted `/api/health`/`/api/ready` suffixes, default public domains to `https://` with no forced port, and keep localhost/`.local`/LAN/Tailscale CGNAT `100.64.0.0/10` IPs on `http://` (attaching `:38490` only when no explicit port and no subpath are given).
+    - Added `buildServerCandidates()`, `probeRelayServerDetailed()`, `probeManualRelayServer()` (8s timeout + specific HTTP/timeout/path errors), and `formatServerDisplay()`.
+    - Raised saved HTTPS probe timeout during auto-scan to 3.5s and skipped Tailscale CGNAT space during LAN `/24` sweeps.
+  - WebSocket & Deep-Link routing (`apps/relay/src/lib/api-client.ts`, `apps/relay/src/providers/relay-provider.tsx`, `apps/relay/src/lib/deep-link.ts`):
+    - Added `getWsUrlCandidates()` preserving subpaths/HTTPS (`wss://host/relay/ws` → `wss://host/ws` → `wss://host:38491/ws`) for reverse-proxied servers while keeping `ws://ip:38491/ws` → `ws://ip:38490/ws` for dual-port LAN setups.
+    - Updated `relay-provider.tsx` to rotate across WS candidates on handshake failure before backing off.
+    - Updated `normalizeServerHint()` in `deep-link.ts` to preserve reverse-proxy subpaths.
+  - Closable port info UI (`apps/relay/src/app/welcome.tsx`): Removed all inline port-number text from scan titles/subtitles/progress/errors/manual labels/placeholders/chips, switched discovered server display to `formatServerDisplay(srv.url)` (so `/relay` is shown instead of `:443`), and added a single closable `portInfoBanner` (`Default ports: 38490 (app) · 38491 (live updates). Public HTTPS URLs don't need a port.`).
+  - Server CORS & Better Auth (`apps/relay-server/lib/cors.ts`, `apps/relay-server/backend/app/main.py`, `packages/auth/auth.ts`):
+    - Updated CORS rules to allow Tailscale CGNAT IPs, HTTPS-only `*.ts.net`, and same-origin reverse-proxy requests matching `X-Forwarded-Host`/`Host`.
+    - Updated `packages/auth/auth.ts` to trust `ALLOWED_ORIGINS` origins/hosts and `100.*.*.*:<port>` while keeping wildcard `*.ts.net` untrusted (preserving the security assertion in `packages/auth/auth.test.ts`).
+  - Updated `docs.md` in `apps/relay`, `apps/relay/src/lib`, `apps/relay/src/app`, `apps/relay/src/providers`, `apps/relay-server/lib`, and `packages/auth`.
+- Verified:
+  - `apps/relay`: `bunx tsc --noEmit` — exit 0; `expo config --type introspect --json` confirmed `usesCleartextTraffic: true`; mocked unit tests for `normalizeServerUrl`, `buildServerCandidates`, `formatServerDisplay`, `normalizeServerHint`, and `getWsUrlCandidates` — all passed (`ALL_URL_TESTS_OK`, `CANDIDATES_OK`).
+  - `packages/auth/auth.test.ts` — 2 pass, 0 fail (35 assertions).
+  - `apps/relay-server/lib/cors.ts` unit test — all 6 assertions passed (`ALL_CORS_OK`).
+  - Python `py_compile apps/relay-server/backend/app/main.py` — exit 0.
+  - `apps/relay-server`: `bunx tsc --noEmit` — exit 0; `bun run lint --filter=relay-server` & `bun run build --filter=relay-server` — passed (`Tasks: 1 successful, 1 total`, all 51 routes + Proxy built).
+  - Grep on `apps/relay/src/app/welcome.tsx` confirmed port numbers appear solely inside the closable `portInfoBanner`.

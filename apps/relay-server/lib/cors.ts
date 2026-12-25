@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 
 const PRIVATE_LAN_ORIGIN_RE =
-  /^https?:\/\/(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|[a-z0-9-]+\.local)(:\d{1,5})?$/i;
+  /^(https?:\/\/(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}|[a-z0-9-]+\.local)|https:\/\/([a-z0-9-]+\.)*ts\.net)(:\d{1,5})?$/i;
 
 export function resolveAllowedCorsOrigin(request: Request): string | null {
   const origin = request.headers.get("origin")?.trim();
@@ -13,6 +13,24 @@ export function resolveAllowedCorsOrigin(request: Request): string | null {
     PRIVATE_LAN_ORIGIN_RE.test(origin)
   ) {
     return origin;
+  }
+  // Allow same-origin requests behind any public reverse proxy (Tailscale, Caddy, Nginx, etc.).
+  const reqHost = (
+    request.headers.get("x-forwarded-host") ||
+    request.headers.get("host") ||
+    ""
+  )
+    .split(",")[0]
+    ?.trim()
+    .toLowerCase();
+  if (reqHost) {
+    try {
+      if (new URL(origin).host.toLowerCase() === reqHost) {
+        return origin;
+      }
+    } catch {
+      // Ignore malformed Origin header.
+    }
   }
   const configured = (process.env.ALLOWED_ORIGINS || "")
     .split(",")
