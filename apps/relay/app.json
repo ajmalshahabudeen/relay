@@ -42,7 +42,17 @@
       ],
       "expo-secure-store",
       "expo-sqlite",
-      "expo-audio"
+      "expo-audio",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "minSdkVersion": 27,
+            "compileSdkVersion": 37,
+            "targetSdkVersion": 37
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

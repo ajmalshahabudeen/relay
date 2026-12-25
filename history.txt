@@ -321,3 +321,19 @@
   - Updated `apps/relay/src/components/docs.md`.
 - Verified:
   - `apps/relay` `bunx tsc --noEmit` — pending task completion.
+
+
+[2026-12-25]
+- Request: Add Android build properties in `apps/relay` supporting older Android down to API 27 with compile and target SDK set to 37 (`minSdkVersion: 27`, `targetSdkVersion: 37`, `compileSdkVersion: 37`).
+- Actions:
+  - Checked Expo SDK 58 `expo-build-properties` docs via `bunx @expo/agent-cli docs:search "expo-build-properties"` and `apps/relay/node_modules/react-native/gradle/libs.versions.toml` (defaults: `minSdk=24`, `targetSdk=36`, `compileSdk=37`, `buildTools=37.0.0`).
+  - Verified all installed Android native libraries in `apps/relay/node_modules` accept `minSdkVersion: 27` (all default to `minSdk` ≤ 24 via `safeExtGet` / `getExtOrDefault`).
+  - Installed `expo-build-properties@~58.0.12` in `apps/relay` via `bunx @expo/agent-cli install expo-build-properties` (ran `bun add expo-build-properties@~58.0.12`).
+  - Configured the `expo-build-properties` plugin in `apps/relay/app.json` with `android: { minSdkVersion: 27, compileSdkVersion: 37, targetSdkVersion: 37 }`.
+  - Updated `apps/relay/docs.md`.
+- Verified:
+  - `bunx expo config --type introspect --json` — confirmed resolved `android.gradleProperties` outputs `android.minSdkVersion=27`, `android.compileSdkVersion=37`, `android.targetSdkVersion=37`.
+  - `bunx expo config --type public --json` — confirmed `expo-build-properties` plugin entry.
+  - `bunx tsc --noEmit` in `apps/relay` — passed (exit 0). Note: `bunx @expo/agent-cli typecheck` failed with pre-existing Windows `tsc.exe` shim detection error.
+  - `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
+  - `bun run build --filter=relay` — exit 0 (no `build` task defined in `apps/relay/package.json`).
