@@ -7,6 +7,7 @@ import {
   FolderOpenIcon,
   GoogleDriveLogoIcon,
   HardDrivesIcon,
+  MagnifyingGlassIcon,
   PaperPlaneTiltIcon,
   PlusIcon,
   StarIcon,
@@ -23,11 +24,19 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@workspace/ui/components/dialog";
+import { Input } from "@workspace/ui/components/input";
 import {
   Progress,
   ProgressIndicator,
   ProgressTrack,
 } from "@workspace/ui/components/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@workspace/ui/components/select";
 import { Separator } from "@workspace/ui/components/separator";
 import { Switch } from "@workspace/ui/components/switch";
 import { cn } from "@workspace/ui/lib/utils";
@@ -74,7 +83,12 @@ export function StorageView({
   const [items, setItems] = useState<StorageProviderItem[]>(initialData.items);
   const [summary, setSummary] = useState(initialData.summary);
   const [filter, setFilter] = useState<"all" | StorageProviderKind>("all");
+  const [statusFilter, setStatusFilter] = useState<
+    "all" | "connected" | "pending" | "error" | "paused"
+  >("all");
+  const [searchQuery, setSearchQuery] = useState("");
   const [refreshing, setRefreshing] = useState(false);
+  const [syncingAll, setSyncingAll] = useState(false);
   const [syncingId, setSyncingId] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -122,9 +136,90 @@ export function StorageView({
   }, [loadStorage, rt]);
 
   const filteredItems = useMemo(() => {
-    if (filter === "all") return items;
-    return items.filter((item) => item.provider === filter);
-  }, [filter, items]);
+    const q = searchQuery.trim().toLowerCase();
+    return items.filter((item) => {
+      if (filter !== "all" && item.provider !== filter) return false;
+      if (statusFilter === "connected" && !(item.status === "connected" && item.isEnabled)) {
+        return false;
+      }
+      if (
+        statusFilter === "pending" &&
+        item.status !== "awaiting_code" &&
+        item.status !== "awaiting_password" &&
+        item.status !== "pending"
+      ) {
+        return false;
+      }
+      if (statusFilter === "error" && item.status !== "error") return false;
+      if (statusFilter === "paused" && item.isEnabled) return false;
+      if (q) {
+        const hay = [
+          item.name,
+          item.provider,
+          item.id,
+          item.publicMeta.bucket || "",
+          item.publicMeta.endpointUrl || "",
+          item.publicMeta.region || "",
+          item.publicMeta.accountEmail || "",
+          item.publicMeta.folderName || "",
+          item.publicMeta.targetPeerTitle || "",
+          item.publicMeta.username || "",
+          item.publicMeta.phoneMasked || "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [filter, items, searchQuery, statusFilter]);
+
+  const handleSyncAll = async () => {
+    const syncable = items.filter(
+      (item) =>
+        item.isEnabled &&
+        item.status !== "awaiting_code" &&
+        item.status !== "awaiting_password"
+    );
+    if (syncable.length === 0) {
+      toast.info("No active storage connections to sync.");
+      return;
+    }
+    setSyncingAll(true);
+    let okCount = 0;
+    let failCount = 0;
+    const BATCH_SIZE = 4;
+    try {
+      for (let i = 0; i < syncable.length; i += BATCH_SIZE) {
+        const batch = syncable.slice(i, i + BATCH_SIZE);
+        const results = await Promise.all(
+          batch.map(async (entry) => {
+            try {
+              const res = await fetch(
+                `/api/admin/storage/${encodeURIComponent(entry.id)}/sync`,
+                { method: "POST" }
+              );
+              return res.ok;
+            } catch {
+              return false;
+            }
+          })
+        );
+        for (const ok of results) {
+          if (ok) okCount += 1;
+          else failCount += 1;
+        }
+      }
+      await loadStorage(true);
+      if (failCount === 0) {
+        toast.success(`Synced all ${okCount} connection(s).`);
+      } else {
+        toast.warning(`Synced ${okCount}; ${failCount} failed.`);
+      }
+    } finally {
+      setSyncingAll(false);
+    }
+  };
 
   const handleSync = async (item: StorageProviderItem) => {
     setSyncingId(item.id);
@@ -232,7 +327,25 @@ export function StorageView({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {items.length > 0 ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              isDisabled={syncingAll}
+              onPress={() => {
+                void handleSyncAll();
+              }}
+              className="h-9 rounded-full border-white/12 bg-white/4 px-3.5 text-xs font-semibold text-foreground hover:bg-white/10"
+            >
+              <ArrowClockwiseIcon
+                weight="bold"
+                className={cn("size-3.5", syncingAll && "animate-spin")}
+              />
+              {syncingAll ? "Syncing…" : "Sync all"}
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="outline"
@@ -252,11 +365,13 @@ export function StorageView({
           <Button
             type="button"
             size="sm"
-            onPress={() => openAdd("r2")}
+            onPress={() => openAdd(filter === "all" ? "r2" : filter)}
             className="h-9 rounded-full bg-primary px-4 text-xs font-semibold text-primary-foreground hover:bg-primary/90"
           >
             <PlusIcon weight="bold" className="size-4" />
-            Connect storage
+            {filter === "all"
+              ? "Connect storage"
+              : `Add ${PROVIDER_META[filter].shortLabel}`}
           </Button>
         </div>
       </div>
@@ -305,44 +420,111 @@ export function StorageView({
         <Separator className="bg-white/10" />
       </section>
 
-      {/* Filter pills + quick add provider tiles when empty */}
-      <div className="flex flex-wrap items-center gap-2">
-        {(
-          [
-            { id: "all", label: `All (${summary.totalConnections})` },
-            { id: "r2", label: `R2 (${summary.byProvider.r2 || 0})` },
-            { id: "s3", label: `S3 (${summary.byProvider.s3 || 0})` },
-            {
-              id: "gdrive",
-              label: `Google Drive (${summary.byProvider.gdrive || 0})`,
-            },
-            {
-              id: "telegram",
-              label: `Telegram (${summary.byProvider.telegram || 0})`,
-            },
-          ] as const
-        ).map((tab) => {
-          const active = filter === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => setFilter(tab.id)}
-              className={cn(
-                "rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors",
-                active
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-foreground"
-              )}
+      {/* Filter pills + search/status toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {(
+            [
+              { id: "all", label: `All (${summary.totalConnections})` },
+              { id: "r2", label: `R2 (${summary.byProvider.r2 || 0})` },
+              { id: "s3", label: `S3 (${summary.byProvider.s3 || 0})` },
+              {
+                id: "gdrive",
+                label: `Google Drive (${summary.byProvider.gdrive || 0})`,
+              },
+              {
+                id: "telegram",
+                label: `Telegram (${summary.byProvider.telegram || 0})`,
+              },
+            ] as const
+          ).map((tab) => {
+            const active = filter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFilter(tab.id)}
+                className={cn(
+                  "rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors",
+                  active
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-white/5 text-zinc-300 hover:bg-white/10 hover:text-foreground"
+                )}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {items.length > 0 ? (
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <div className="relative min-w-[200px] flex-1 sm:w-56">
+              <MagnifyingGlassIcon
+                weight="bold"
+                className="pointer-events-none absolute top-1/2 start-3 size-3.5 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search label, bucket, email…"
+                aria-label="Search storage connections"
+                className="h-8 border-white/12 bg-white/4 ps-8 text-xs"
+              />
+            </div>
+            <Select
+              selectedKey={statusFilter}
+              onSelectionChange={(key) => {
+                if (
+                  key === "all" ||
+                  key === "connected" ||
+                  key === "pending" ||
+                  key === "error" ||
+                  key === "paused"
+                ) {
+                  setStatusFilter(key);
+                }
+              }}
+              className="w-[132px]"
             >
-              {tab.label}
-            </button>
-          );
-        })}
+              <SelectTrigger size="sm" className="border-white/12 bg-white/4 text-xs">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent className="relay-glass-deep border border-white/14">
+                <SelectItem id="all">All statuses</SelectItem>
+                <SelectItem id="connected">Connected</SelectItem>
+                <SelectItem id="pending">Needs setup</SelectItem>
+                <SelectItem id="error">Error</SelectItem>
+                <SelectItem id="paused">Paused</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
       </div>
 
       {/* Connections grid */}
-      {filteredItems.length === 0 ? (
+      {filteredItems.length === 0 && (searchQuery.trim() || statusFilter !== "all") ? (
+        <div className="flex flex-col items-center gap-2 rounded-3xl border border-white/10 bg-white/[0.02] px-6 py-12 text-center">
+          <p className="text-sm font-semibold text-foreground">
+            No matching storage connections
+          </p>
+          <p className="text-xs text-muted-foreground">
+            Clear your search or status filter to view all connected backends.
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onPress={() => {
+              setSearchQuery("");
+              setStatusFilter("all");
+            }}
+            className="mt-1 h-8 rounded-full border-white/12 bg-white/4 text-xs"
+          >
+            Reset filters
+          </Button>
+        </div>
+      ) : filteredItems.length === 0 ? (
         <div className="grid gap-4 sm:grid-cols-2">
           {(["r2", "s3", "gdrive", "telegram"] as StorageProviderKind[]).map(
             (kind) => {

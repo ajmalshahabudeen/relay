@@ -203,3 +203,14 @@
   - Rebuilt and restarted live Kiri Docker stack: auto-generated `STORAGE_ENCRYPTION_KEY`, `db-push` created `storageProvider`, all 6 services healthy with only `38490` and `38491` published externally.
   - HTTP gates verified: `/api/health` 200, `/api/ready` 200, `/dashboard/users` 307, `/dashboard/storage` 307, `/api/ws-ticket` 401, `/api/admin/users` 401, `/api/admin/storage` 401.
   - Live backend/realtime E2E smoke test passed: Fernet round-trip OK, `welcome` frame reported `pg_ok=True`, `rd_ok=True`, `pg_listen=True`, `redis_pubsub=True`, `ping`/`pong` probes (`pg_ms=5.2`, `rd_ms=0.8`), real PostgreSQL `INSERT` & `DELETE` on `storageProvider` pushed live `['INSERT', 'DELETE']` events over WebSocket via `pg_notify` → Redis Pub/Sub, reused ticket rejected with HTTP 403, and smoke row removed (`totalConnections: 0`).
+
+[2026-12-25]
+- Request: Confirm unlimited Cloudflare R2, Google Drive, S3-compatible, and Telegram connections are supported with no hidden caps.
+- Actions:
+  - Audited `packages/db/prisma/schema.prisma`, `apps/relay-server/backend/app/storage/*.py`, `apps/relay-server/app/api/admin/storage/**`, and `apps/relay-server/components/dashboard/storage/*.tsx` — verified zero `@unique` constraints on provider/bucket/account/phone/name, zero SQL `LIMIT` clauses, arbitrary-precision byte summation, fresh per-call `boto3`/`httpx` clients, and per-`provider_id` isolated Fernet-encrypted `StringSession` + Redis pending login keys.
+  - Raised Telegram dialog listing cap from `80` to `500` in `apps/relay-server/backend/app/storage/providers.py`.
+  - Updated `apps/relay-server/components/dashboard/storage/{storage-view.tsx,telegram-channel-dialog.tsx,connect-storage-dialog.tsx,docs.md}` to handle dozens/hundreds of connections smoothly: added search box, status filter (`All`/`Connected`/`Needs setup`/`Error`/`Paused`), batched `Sync all` (4 concurrent), context-aware `Add <Provider>` CTA, filterable Telegram dialog pickers, and clear empty-filter reset.
+- Verified:
+  - Live 25-connection stress test inside `relay-server-api` passed: 10 R2 + 5 S3 + 5 Google Drive + 5 Telegram stored simultaneously (`usedBytes=77846282240`), zero `encryptedConfig` leakage, clean single-default switching across 25 rows, and 5/5 isolated concurrent Telegram Redis pending sessions; cleaned up to `0` rows.
+  - `py_compile`, `bun --cwd apps/relay-server run typecheck`, `bun run lint --filter=relay-server`, and `bun run build --filter=relay-server` all exited 0.
+  - Rebuilt and restarted `api` and `web` containers cleanly.

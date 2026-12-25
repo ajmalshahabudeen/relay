@@ -32,6 +32,7 @@ export function TelegramChannelDialog({
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [newTitle, setNewTitle] = useState("Relay Storage");
+  const [search, setSearch] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -39,6 +40,7 @@ export function TelegramChannelDialog({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    setSearch("");
     fetch(
       `/api/admin/storage/telegram/${encodeURIComponent(item.id)}/dialogs`,
       { cache: "no-store" }
@@ -200,34 +202,55 @@ export function TelegramChannelDialog({
             <Skeleton className="h-10 rounded-2xl bg-white/6" />
           </div>
         ) : (
-          <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pe-1">
-            {dialogs.map((d) => {
-              const selected =
-                item?.publicMeta.targetPeerId === d.peerId;
-              return (
-                <button
-                  key={d.peerId}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => {
-                    void handleSelect(d);
-                  }}
-                  className="flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/[0.03] px-3 py-2.5 text-start text-xs transition-colors hover:border-primary/40 hover:bg-white/[0.06]"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    {selected ? (
-                      <CheckIcon weight="bold" className="size-3.5 shrink-0 text-primary" />
-                    ) : null}
-                    <span className="truncate font-medium text-foreground">
-                      {d.title}
-                    </span>
-                  </div>
-                  <span className="shrink-0 capitalize text-[11px] text-muted-foreground">
-                    {d.kind}
-                  </span>
-                </button>
-              );
-            })}
+          <div className="flex flex-col gap-2">
+            {dialogs.length > 6 ? (
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Filter chats and channels…"
+                aria-label="Filter Telegram chats and channels"
+                className="h-8 border-white/12 bg-[#0a0a0c] text-xs"
+              />
+            ) : null}
+            <div className="flex max-h-56 flex-col gap-1.5 overflow-y-auto pe-1">
+              {dialogs
+                .filter((d) => {
+                  const q = search.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    d.title.toLowerCase().includes(q) ||
+                    (d.username || "").toLowerCase().includes(q) ||
+                    d.kind.toLowerCase().includes(q)
+                  );
+                })
+                .map((d) => {
+                  const selected =
+                    item?.publicMeta.targetPeerId === d.peerId;
+                  return (
+                    <button
+                      key={d.peerId}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => {
+                        void handleSelect(d);
+                      }}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/[0.03] px-3 py-2.5 text-start text-xs transition-colors hover:border-primary/40 hover:bg-white/[0.06]"
+                    >
+                      <div className="flex min-w-0 items-center gap-2">
+                        {selected ? (
+                          <CheckIcon weight="bold" className="size-3.5 shrink-0 text-primary" />
+                        ) : null}
+                        <span className="truncate font-medium text-foreground">
+                          {d.title}
+                        </span>
+                      </div>
+                      <span className="shrink-0 capitalize text-[11px] text-muted-foreground">
+                        {d.kind}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
           </div>
         )}
       </div>

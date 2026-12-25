@@ -545,7 +545,7 @@ async def tg_list_dialogs(cfg: dict[str, Any]) -> list[dict[str, Any]]:
                 "accessHash": None,
             }
         ]
-        async for dialog in client.iter_dialogs(limit=80):
+        async for dialog in client.iter_dialogs(limit=500):
             entity = dialog.entity
             if isinstance(entity, Channel):
                 kind = "group" if getattr(entity, "megagroup", False) else "channel"

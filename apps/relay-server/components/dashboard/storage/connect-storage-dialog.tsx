@@ -101,6 +101,7 @@ export function ConnectStorageDialog({
   const [tgPassword, setTgPassword] = useState("");
   const [tgHint, setTgHint] = useState<string | null>(null);
   const [tgDialogs, setTgDialogs] = useState<TelegramDialogOption[]>([]);
+  const [tgDialogSearch, setTgDialogSearch] = useState("");
   const [tgNewChannelTitle, setTgNewChannelTitle] = useState("Relay Storage");
 
   useEffect(() => {
@@ -159,6 +160,7 @@ export function ConnectStorageDialog({
     setTgPassword("");
     setTgHint(null);
     setTgDialogs([]);
+    setTgDialogSearch("");
     setTgNewChannelTitle("Relay Storage");
   }, [initialProvider, isOpen, resumeTelegramItem]);
 
@@ -1127,25 +1129,44 @@ export function ConnectStorageDialog({
                   <span className="text-xs font-semibold text-zinc-300">
                     Or pick an existing chat / channel
                   </span>
+                  {tgDialogs.length > 6 ? (
+                    <Input
+                      value={tgDialogSearch}
+                      onChange={(e) => setTgDialogSearch(e.target.value)}
+                      placeholder="Filter chats and channels…"
+                      aria-label="Filter Telegram chats and channels"
+                      className="h-8 border-white/12 bg-[#0a0a0c] text-xs"
+                    />
+                  ) : null}
                   <div className="flex max-h-48 flex-col gap-1.5 overflow-y-auto pe-1">
-                    {tgDialogs.map((dialog) => (
-                      <button
-                        key={dialog.peerId}
-                        type="button"
-                        disabled={submitting}
-                        onClick={() => {
-                          void handleTgSelectDialog(dialog);
-                        }}
-                        className="flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/[0.03] px-3 py-2 text-start text-xs transition-colors hover:border-primary/40 hover:bg-white/[0.06]"
-                      >
-                        <span className="truncate font-medium text-foreground">
-                          {dialog.title}
-                        </span>
-                        <span className="shrink-0 capitalize text-[11px] text-muted-foreground">
-                          {dialog.kind}
-                        </span>
-                      </button>
-                    ))}
+                    {tgDialogs
+                      .filter((d) => {
+                        const q = tgDialogSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          d.title.toLowerCase().includes(q) ||
+                          (d.username || "").toLowerCase().includes(q) ||
+                          d.kind.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((dialog) => (
+                        <button
+                          key={dialog.peerId}
+                          type="button"
+                          disabled={submitting}
+                          onClick={() => {
+                            void handleTgSelectDialog(dialog);
+                          }}
+                          className="flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/[0.03] px-3 py-2 text-start text-xs transition-colors hover:border-primary/40 hover:bg-white/[0.06]"
+                        >
+                          <span className="truncate font-medium text-foreground">
+                            {dialog.title}
+                          </span>
+                          <span className="shrink-0 capitalize text-[11px] text-muted-foreground">
+                            {dialog.kind}
+                          </span>
+                        </button>
+                      ))}
                   </div>
                 </div>
               ) : null}
