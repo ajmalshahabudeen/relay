@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability (Private)
+    url: https://github.com/ajmalshahabudeen/relay/security/advisories
+    about: Please report security vulnerabilities privately — never in a public issue.
+  - name: Email Maintainer
+    url: mailto:ajmalshahabudeen@gmail.com
+    about: General questions or feedback for Ajmal Shahabudeen.

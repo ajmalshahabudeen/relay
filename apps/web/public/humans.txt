@@ -1,0 +1,12 @@
+/* TEAM */
+Maintainer: Ajmal Shahabudeen
+Contact: ajmalshahabudeen [at] gmail.com
+GitHub: https://github.com/ajmalshahabudeen/relay
+Site: https://relay-messaging.vercel.app/
+
+/* SITE */
+Name: Relay
+Tagline: Messages moving between devices
+License: MIT
+Standards: HTML5, CSS3, TypeScript, Next.js App Router
+Components: shadcn/ui, React Aria Components, Phosphor Icons, Lenis, GSAP, Motion

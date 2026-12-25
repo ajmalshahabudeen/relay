@@ -1,0 +1,22 @@
+# Relay
+
+> Messages moving between devices.
+
+Relay is a free, open-source, self-hosted private messaging platform. Users run their own server on a private LAN, a Tailscale mesh network, or a cloud host, and connect with client apps for Android, iOS, and Desktop.
+
+## Key Facts
+
+- Status: Under construction (Android, iOS, Desktop, and self-hosted server are coming soon).
+- Privacy: End-to-end encrypted messaging with zero analytics or telemetry inside the Relay apps and server.
+- License: MIT (free forever, open source).
+- Website: https://relay-messaging.vercel.app/
+- Source Code: https://github.com/ajmalshahabudeen/relay
+- Contact: ajmalshahabudeen@gmail.com
+
+## Docs & Policies
+
+- [Extended overview](https://relay-messaging.vercel.app/llms-full.txt): Hosting modes, status, privacy model, and repository links.
+- [License](https://github.com/ajmalshahabudeen/relay/blob/main/LICENSE): MIT License text.
+- [Contributing](https://github.com/ajmalshahabudeen/relay/blob/main/CONTRIBUTING.md): How to contribute using Bun and Turborepo.
+- [Security](https://github.com/ajmalshahabudeen/relay/blob/main/SECURITY.md): Responsible vulnerability disclosure policy.
+- [Code of Conduct](https://github.com/ajmalshahabudeen/relay/blob/main/CODE_OF_CONDUCT.md): Contributor Covenant v2.1.

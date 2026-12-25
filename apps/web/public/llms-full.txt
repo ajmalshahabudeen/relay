@@ -1,0 +1,56 @@
+# Relay — Extended Project Reference
+
+> Messages moving between devices.
+
+## Overview
+
+Relay is a free, open-source (MIT licensed) private messaging platform designed around user-owned infrastructure. Instead of routing conversations through a central vendor cloud, users self-host a Relay server node and connect their own Android, iOS, and Desktop clients.
+
+- Public website: https://relay-messaging.vercel.app/
+- GitHub repository: https://github.com/ajmalshahabudeen/relay
+- Author / Maintainer: Ajmal Shahabudeen
+- Contact: ajmalshahabudeen@gmail.com
+- License: MIT
+
+## Current Status
+
+All Relay client apps and the self-hosted relay server are currently **under construction (coming soon)**:
+
+- Android client: Coming soon
+- iOS client: Coming soon
+- Desktop client (macOS, Windows, Linux): Coming soon
+- Self-hosted Relay server: Coming soon
+
+No public download binaries are published yet. Releases will be posted on GitHub Releases and linked from https://relay-messaging.vercel.app/.
+
+## Hosting Modes
+
+1. **Private LAN**: Run a Relay node inside a home or office local network (for example, `192.168.1.40:8080`). No public internet access required.
+2. **Tailscale**: Bind Relay to a private Tailscale mesh address (for example, `relay.tailnet.ts.net`) so devices stay reachable anywhere without opening public firewall ports.
+3. **Cloud**: Host Relay on a VPS or cloud server you control (for example, `relay.yourdomain.com`). The node forwards encrypted payloads while keys remain on client devices.
+
+Note: Configuration snippets shown on the landing page are illustrative examples while the server implementation is under construction.
+
+## Privacy & Open Source
+
+- End-to-end encrypted messaging: keys remain on user devices.
+- Zero in-app or server-side analytics, ads, or telemetry.
+- Free forever under the MIT License with no paid tiers.
+- Note: The marketing landing site (`apps/web`) includes Vercel Web Analytics; the Relay messaging platform itself does not include analytics.
+
+## Repository Structure
+
+- `apps/web`: Next.js landing page (pure black detached layout, Lenis, GSAP, Motion, shadcn/ui).
+- `apps/relay`: Cross-platform client app scaffold (Expo / React Native).
+- `packages/ui`: Shared shadcn/ui component library (`aria-luma`, React Aria Components, Tailwind CSS v4).
+
+## Governance & Security
+
+- `LICENSE`: MIT License
+- `CONTRIBUTING.md`: Contribution workflow and tooling (`bun`, Turborepo)
+- `CODE_OF_CONDUCT.md`: Contributor Covenant v2.1
+- `SECURITY.md`: Private reporting via `ajmalshahabudeen@gmail.com` or GitHub Security Advisories
+- `SUPPORT.md`: Help channels
+- `CHANGELOG.md`: Release history (pre-release)
+- `MAINTAINERS.md`: Maintainer info
+- `/.well-known/security.txt`: RFC 9116 security contact file

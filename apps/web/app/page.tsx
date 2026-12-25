@@ -1,19 +1,63 @@
-import { Button } from "@workspace/ui/components/button"
+import { LandingPage } from "@/components/landing-page"
+import { FAQ_ENTRIES, SITE } from "@/lib/site"
+
+const structuredData = [
+  {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: SITE.name,
+    url: SITE.urlWithSlash,
+    description: SITE.description,
+    inLanguage: "en",
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    name: SITE.name,
+    alternateName: SITE.tagline,
+    applicationCategory: "CommunicationApplication",
+    operatingSystem: "Android, iOS, macOS, Windows, Linux",
+    url: SITE.urlWithSlash,
+    downloadUrl: SITE.repoLinks.releases,
+    license: "https://opensource.org/licenses/MIT",
+    description: SITE.description,
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+    },
+    author: {
+      "@type": "Person",
+      name: SITE.author,
+      email: SITE.email,
+      url: SITE.github,
+    },
+    codeRepository: SITE.github,
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: FAQ_ENTRIES.map((entry) => ({
+      "@type": "Question",
+      name: entry.question,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: entry.answer,
+      },
+    })),
+  },
+]
+
+const jsonLd = JSON.stringify(structuredData).replace(/</g, "\\u003c")
 
 export default function Page() {
   return (
-    <div className="flex min-h-svh p-6">
-      <div className="flex max-w-md min-w-0 flex-col gap-4 text-sm leading-loose">
-        <div>
-          <h1 className="font-medium">Project ready!</h1>
-          <p>You may now add components and start building.</p>
-          <p>We&apos;ve already added the button component for you.</p>
-          <Button className="mt-2">Button</Button>
-        </div>
-        <div className="text-muted-foreground font-mono text-xs">
-          (Press <kbd>d</kbd> to toggle dark mode)
-        </div>
-      </div>
-    </div>
+    <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: jsonLd }}
+      />
+      <LandingPage />
+    </>
   )
 }

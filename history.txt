@@ -22,3 +22,21 @@
     - `bun run build --filter=relay` — exit 0 (no `build` task defined in `apps/relay/package.json`).
     - `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
     - `bunx @expo/agent-cli typecheck` — exit 1 (did not detect Windows `tsc.exe` shim); ran `bunx tsc --noEmit` directly — exit 2 with 2 pre-existing CSS declaration errors (`./animated-icon.module.css` and `@/global.css`).
+
+[2026-12-25]
+- Request: Build the Relay landing page in `apps/web` using `packages/ui` shadcn components and colors on a pure-black base (no theme toggle), detached large-radius layout (nothing touching screen edges), detached zero-background overlay scrollbar synced with Lenis smooth scrolling, monumental bold background typography, GSAP/Motion vertical and horizontal parallax, selective blurred dark surfaces, SEO files (`sitemap.ts`, `robots.ts`, `llms.txt`, etc.), and root open-source governance files (MIT `LICENSE`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, etc.). Confirmed keeping `@vercel/analytics` on the web landing page (zero analytics applies to Relay apps and server).
+- Actions:
+  - Installed `lenis@1.3.32`, `gsap@3.15.1`, and `motion@15.0.3` in `apps/web` via `bun add`.
+  - Added `apps/web/lib/site.ts` and `apps/web/app/relay.css` (pure `#000000` canvas, `#A5FB2A` primary with `#0E0F13` ink for 15.8:1 contrast, hidden native scrollbars, Lenis base rules, glass & outline-text utilities).
+  - Updated `apps/web/app/layout.tsx` (locked dark mode, Manrope 400–800 + Geist Mono, full metadata preserving `verification.google`, `SmoothScrollProvider`, `OverlayScrollbar`, kept `<Analytics />`).
+  - Built `smooth-scroll-provider.tsx`, `overlay-scrollbar.tsx`, `site-header.tsx`, `hero-section.tsx`, `parallax-rail.tsx`, `network-section.tsx`, `apps-showcase.tsx`, `privacy-section.tsx`, `faq-footer-section.tsx`, and `landing-page.tsx` using `@workspace/ui` components (`Button`, `LinkButton`, `Badge`, `Card`, `Tabs`, `Accordion`, `Dialog`, `CodeBlock`, `Message`, `Bubble`, `Kbd`, `Separator`).
+  - Added SEO & web files: `page.tsx` (JSON-LD), `not-found.tsx`, `sitemap.ts`, `robots.ts`, `manifest.ts`, `opengraph-image.tsx`, `twitter-image.tsx`, `public/llms.txt`, `public/llms-full.txt`, `public/humans.txt`, and `public/.well-known/security.txt`.
+  - Added root open-source files: `LICENSE` (MIT), `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, `SUPPORT.md`, `CHANGELOG.md`, `MAINTAINERS.md`, updated `README.md`, `.github/PULL_REQUEST_TEMPLATE.md`, `.github/ISSUE_TEMPLATE/{bug_report.yml,feature_request.yml,config.yml}`, and `.github/CODEOWNERS`.
+  - Updated/created `docs.md` in `apps/web/app`, `apps/web/components`, `apps/web/lib`, and `apps/web/public`.
+  - Verified:
+    - Fixed `apps/web/app/not-found.tsx` (replaced client-only `buttonVariants()` call in Server Component with direct Tailwind styles).
+    - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
+    - `apps/web` `bun run typecheck` — exit 0 (note: `@workspace/ui:typecheck` failed on pre-existing `@phosphor-icons/react` v2.1.10 / `use-highlighted-code.ts` errors from commit `7a601c1`, untouched).
+    - `bun run build --filter=web` — exit 0 (Next.js 16.5.1 statically prerendered `/`, `/_not-found`, `/manifest.webmanifest`, `/opengraph-image`, `/robots.txt`, `/sitemap.xml`, and `/twitter-image`).
+    - Smoke-tested all routes on `http://localhost:3099` — all returned 200 (and unknown route 404) with `google-site-verification`, JSON-LD, tagline, and `og:image` present.
+    - Chrome DevTools remote debugging was unavailable, so interactive visual browser QA could not connect.
