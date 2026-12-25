@@ -360,3 +360,24 @@
   - `bunx expo export --platform web` (to scratch dir) — passed (exit 0; 3,834 SSR / 3,765 client modules bundled, including `invite`, `share`, and all alias routes).
   - `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
   - `bun run build --filter=relay` — exit 0 (no `build` task defined in `apps/relay/package.json`).
+
+
+[2026-12-25]
+- Request: Create a GitHub Actions workflow triggered on `v*` tags to build the Android APK on EAS servers and publish it to GitHub Releases, add tag-based in-app update checking with user-confirmed installation against the public GitHub repo, and explain which Expo credential is needed and where to save it in GitHub.
+- Actions:
+  - Checked Expo SDK 58 docs (`build/building-on-ci`, `build-reference/apk`, `build/eas-json`, `build-reference/app-versions`, `sdk/intent-launcher`, `sdk/filesystem` v58 confirming `File.downloadFileAsync` + `file.contentUri` instead of deprecated `getContentUriAsync`).
+  - Installed `expo-application@~58.1.2` and `expo-intent-launcher@~58.0.3` via `bunx @expo/agent-cli install` (using `bun add`, both included in Expo Go).
+  - Created `apps/relay/eas.json` (`cli.appVersionSource: "local"`, `development`/`preview`/`production` profiles with `android.buildType: "apk"`).
+  - Created `.github/workflows/relay-android-release.yml` triggered on `push.tags: ['v*']` and `workflow_dispatch`: validates `EXPO_TOKEN` and `expo.extra.eas.projectId`, parses semver from the tag, syncs `version` and deterministic `android.versionCode` into `apps/relay/app.json` and `apps/relay/package.json`, installs workspace deps with Bun 1.3.14, runs `tsc --noEmit`, builds on EAS (`eas build --platform android --profile production --non-interactive --wait --json`), downloads and verifies the APK (`AndroidManifest.xml`), generates `.sha256`, uploads workflow artifact, and publishes/updates the GitHub Release via `gh release`.
+  - Added `android.permissions: ["android.permission.REQUEST_INSTALL_PACKAGES"]` in `apps/relay/app.json` for in-app sideloaded APK installs.
+  - Created `apps/relay/src/lib/app-updater.ts` (public GitHub `/releases/latest` scanner for `ajmalshahabudeen/relay`, SemVer 2.0 comparator, trusted GitHub HTTPS URL check, `expo-file-system` v58 download with byte-size check, `expo-intent-launcher` installer launch with browser fallback).
+  - Created `apps/relay/src/components/app-update-overlay.tsx` (`AppUpdateProvider`, `useAppUpdate()`, blurred confirmation prompt with version diff, release notes, APK size, `Download & install` / `View release`, `Later`, `Skip version`, and 6-hour rate-limited auto-check).
+  - Added `autoCheckUpdates?: boolean` (default `true`) to `NotificationPrefs` (`src/types/relay.ts`) and `DEFAULT_PREFS` (`src/providers/relay-provider.tsx`), wrapped `_layout.tsx` with `AppUpdateProvider`, and added the **App Updates** card in `src/app/(tabs)/settings.tsx`.
+  - Updated `docs.md` in `apps/relay`, `src/lib`, `src/components`, `src/app`, and `src/types`.
+- Verified:
+  - Python `yaml.safe_load` on `.github/workflows/relay-android-release.yml` — OK (`triggers: ['push', 'workflow_dispatch']`, `jobs: ['build-and-release-apk']`).
+  - `bun -e` check on `apps/relay/eas.json`, SemVer comparator, and `versionCode` formula — all passed.
+  - `bunx expo config --type introspect --json` — confirmed `android.permission.REQUEST_INSTALL_PACKAGES` present.
+  - `bunx tsc --noEmit` in `apps/relay` — passed (exit 0).
+  - `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
+  - `bun run build --filter=relay` — exit 0 (no `build` task defined in `apps/relay/package.json`).

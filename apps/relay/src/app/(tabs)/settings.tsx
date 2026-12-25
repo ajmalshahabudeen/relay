@@ -9,11 +9,13 @@ import {
   ChevronRight,
   Copy,
   Database,
+  Download,
   LogOut,
   MonitorSmartphone,
   Moon,
   QrCode,
   Radar,
+  RefreshCw,
   Share2,
   ShieldAlert,
   Smartphone,
@@ -23,6 +25,7 @@ import {
 } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Platform,
   Pressable,
@@ -37,6 +40,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RelayAvatar } from '@/components/avatar';
+import { useAppUpdate } from '@/components/app-update-overlay';
 import { BlurredOverlay } from '@/components/blurred-overlay';
 import { GlassSurface } from '@/components/glass-surface';
 import { InviteMatrix } from '@/components/qr-matrix';
@@ -65,6 +69,8 @@ export default function SettingsScreen() {
     logout,
   } = useRelay();
   const { mode, resolved, palette, setMode } = useRelayTheme();
+  const { currentVersion, checking: checkingUpdate, lastResult: updateResult, checkNow } =
+    useAppUpdate();
   const blurTargetRef = useRegisterTabBlurTarget('settings');
   const insets = useSafeAreaInsets();
 
@@ -419,6 +425,84 @@ export default function SettingsScreen() {
             <Pressable onPress={() => void handleClearCache()} hitSlop={8}>
               <Trash2 size={16} color={palette.danger} />
             </Pressable>
+          </View>
+        </View>
+
+        {/* APP UPDATES */}
+        <Text style={[styles.section, { color: palette.textMuted }]}>APP UPDATES</Text>
+        <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, gap: 14 }]}>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>
+                Version {currentVersion}
+              </Text>
+              <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                {checkingUpdate
+                  ? 'Checking for updates…'
+                  : updateResult?.status === 'update-available'
+                    ? `New version ${updateResult.tagName} available`
+                    : updateResult?.status === 'up-to-date'
+                      ? 'You are on the latest version'
+                      : updateResult?.status === 'no-releases'
+                        ? 'No published releases yet'
+                        : updateResult?.status === 'error'
+                          ? updateResult.message
+                          : 'Checks public releases for new versions'}
+              </Text>
+            </View>
+            <Pressable
+              disabled={checkingUpdate}
+              onPress={() => {
+                hapticSelection();
+                void checkNow({ openOverlay: true });
+              }}
+              style={[
+                styles.pillBtn,
+                {
+                  backgroundColor:
+                    updateResult?.status === 'update-available'
+                      ? Brand.lime
+                      : palette.backgroundElement,
+                  borderColor:
+                    updateResult?.status === 'update-available'
+                      ? Brand.lime
+                      : palette.borderStrong,
+                  opacity: checkingUpdate ? 0.7 : 1,
+                },
+              ]}>
+              {checkingUpdate ? (
+                <ActivityIndicator size="small" color={palette.accentText} />
+              ) : updateResult?.status === 'update-available' ? (
+                <Download size={14} color={Brand.limeInk} strokeWidth={2.4} />
+              ) : (
+                <RefreshCw size={14} color={palette.accentText} />
+              )}
+              <Text
+                style={[
+                  styles.pillBtnText,
+                  {
+                    color:
+                      updateResult?.status === 'update-available'
+                        ? Brand.limeInk
+                        : palette.text,
+                  },
+                ]}>
+                {updateResult?.status === 'update-available' ? 'Update' : 'Check'}
+              </Text>
+            </Pressable>
+          </View>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>Check automatically</Text>
+              <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                Prompt before downloading or installing updates
+              </Text>
+            </View>
+            <Switch
+              value={prefs.autoCheckUpdates ?? true}
+              onValueChange={(v) => void updatePrefs({ autoCheckUpdates: v })}
+              trackColor={{ true: Brand.lime }}
+            />
           </View>
         </View>
 

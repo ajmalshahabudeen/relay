@@ -34,6 +34,7 @@ import type {
 const DEFAULT_PREFS: NotificationPrefs = {
   inAppAlerts: true,
   hapticsEnabled: true,
+  autoCheckUpdates: true,
   genericPreviewOnly: false,
   mentionOnlyGroups: false,
   quietHoursEnabled: false,

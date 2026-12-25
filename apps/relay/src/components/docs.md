@@ -4,6 +4,7 @@ Shared UI components for the Relay Expo app.
 
 ## Files
 
+- `app-update-overlay.tsx` — `AppUpdateProvider`, `useAppUpdate()`, and blurred user-confirmation update prompt showing current → latest version tag, release notes, APK size, `Download & install` / `View release`, `Later`, `Skip version`, and browser fallback link; auto-scans public GitHub Releases at most every 6 hours when enabled. Created on 2026-12-25.
 - `glass-surface.tsx` — Reusable transparent + backdrop-blur overlay component (`expo-blur` `BlurView` tuned with `blurReductionFactor={2}`, higher intensity/balanced tint across iOS, Web, and Android 12+ when `blurTarget` is supplied, plus rich frosted fallback when no Android target is active). Updated on 2026-12-25.
 - `blurred-overlay.tsx` — In-window blurred overlay backdrop component (`BlurView` + calm fade and `0.96 → 1` cubic ease-out `Keyframe` animation with no bounce) so Android 12+ genuinely blurs the underlying `BlurTargetView` behind popup menus and sheets. Updated on 2026-12-25.
 - `relay-logo.tsx` — `RelayLogoBadge` (animated glowing `#A5FB2A` squircle mark) and `RelayWatermark` (monumental ambient `RELAY` backdrop matching `apps/web`). Created on 2026-12-25.

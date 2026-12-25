@@ -1,0 +1,213 @@
+name: Relay Android APK Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. v1.0.1)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-release-apk:
+    name: Build APK on EAS and Publish Release
+    runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.3.14'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+
+      - name: Resolve release tag and validate Expo configuration
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ -z "${EXPO_TOKEN:-}" ]; then
+            echo "::error::Missing EXPO_TOKEN repository secret. Add it under GitHub -> Settings -> Secrets and variables -> Actions -> New repository secret (name: EXPO_TOKEN)."
+            exit 1
+          fi
+
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            APP_VER="$(bun -e "console.log(require('./apps/relay/app.json').expo.version)")"
+            TAG="v${APP_VER}"
+          fi
+
+          echo "Resolved release tag: ${TAG}"
+
+          bun -e "
+            const fs = require('node:fs');
+            const tag = process.argv[1];
+            const match = tag.match(/^v(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
+            if (!match) {
+              console.error('::error::Tag must match semver vMAJOR.MINOR.PATCH (optional -prerelease), got: ' + tag);
+              process.exit(1);
+            }
+            const major = Number(match[1]);
+            const minor = Number(match[2]);
+            const patch = Number(match[3]);
+            const prerelease = match[4] || '';
+            const version = prerelease ? \`\${major}.\${minor}.\${patch}-\${prerelease}\` : \`\${major}.\${minor}.\${patch}\`;
+            const preNumMatch = prerelease.match(/(\d+)$/);
+            const preOffset = prerelease ? Math.min(preNumMatch ? Number(preNumMatch[1]) : 1, 98) : 99;
+            const versionCode = major * 10000000 + minor * 100000 + patch * 1000 + preOffset;
+
+            if (!Number.isSafeInteger(versionCode) || versionCode > 2147483647 || versionCode < 1) {
+              console.error('::error::Computed Android versionCode out of range: ' + versionCode);
+              process.exit(1);
+            }
+
+            const appJsonPath = './apps/relay/app.json';
+            const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
+            const projectId = appJson?.expo?.extra?.eas?.projectId;
+            if (!projectId) {
+              console.error('::error::Missing expo.extra.eas.projectId in apps/relay/app.json. Run \`bunx eas-cli init\` inside apps/relay once, commit the updated app.json, then re-push the tag.');
+              process.exit(1);
+            }
+
+            appJson.expo.version = version;
+            appJson.expo.android = appJson.expo.android || {};
+            appJson.expo.android.versionCode = versionCode;
+            fs.writeFileSync(appJsonPath, JSON.stringify(appJson, null, 2) + '\n');
+
+            const pkgPath = './apps/relay/package.json';
+            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+            pkg.version = version;
+            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
+
+            const out = process.env.GITHUB_OUTPUT;
+            fs.appendFileSync(out, \`tag=\${tag}\n\`);
+            fs.appendFileSync(out, \`version=\${version}\n\`);
+            fs.appendFileSync(out, \`version_code=\${versionCode}\n\`);
+            fs.appendFileSync(out, \`is_prerelease=\${prerelease ? 'true' : 'false'}\n\`);
+          " "${TAG}"
+
+      - name: Setup Expo and EAS CLI
+        uses: expo/expo-github-action@v9
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Typecheck Relay app
+        working-directory: apps/relay
+        run: bunx tsc --noEmit
+
+      - name: Build Android APK on EAS servers
+        working-directory: apps/relay
+        shell: bash
+        run: |
+          set -euo pipefail
+          eas build \
+            --platform android \
+            --profile production \
+            --non-interactive \
+            --wait \
+            --json > "${RUNNER_TEMP}/eas-build.json"
+
+      - name: Download APK and compute SHA-256 checksum
+        id: artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.meta.outputs.tag }}"
+          APK_DIR="${RUNNER_TEMP}/relay-release"
+          APK_NAME="relay-${TAG}-android.apk"
+          APK_PATH="${APK_DIR}/${APK_NAME}"
+          SHA_PATH="${APK_PATH}.sha256"
+          mkdir -p "${APK_DIR}"
+
+          BUILD_URL="$(bun -e "
+            const fs = require('node:fs');
+            const raw = JSON.parse(fs.readFileSync(process.argv[1], 'utf8'));
+            const entry = Array.isArray(raw) ? raw[0] : raw;
+            const url = entry?.artifacts?.buildUrl || entry?.artifacts?.applicationArchiveUrl || '';
+            if (!url || !url.startsWith('https://')) {
+              console.error('::error::Could not locate HTTPS APK artifact URL in EAS build JSON.');
+              process.exit(1);
+            }
+            console.log(url);
+          " "${RUNNER_TEMP}/eas-build.json")"
+
+          echo "Downloading APK from EAS artifact storage..."
+          curl -fSL --retry 3 --retry-delay 5 -o "${APK_PATH}" "${BUILD_URL}"
+
+          if [ ! -s "${APK_PATH}" ]; then
+            echo "::error::Downloaded APK is empty."
+            exit 1
+          fi
+
+          # Verify APK is a valid ZIP archive containing AndroidManifest.xml
+          unzip -l "${APK_PATH}" | grep -q "AndroidManifest.xml"
+
+          (cd "${APK_DIR}" && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
+          echo "apk_path=${APK_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "sha_path=${SHA_PATH}" >> "${GITHUB_OUTPUT}"
+          echo "apk_dir=${APK_DIR}" >> "${GITHUB_OUTPUT}"
+          echo "apk_name=${APK_NAME}" >> "${GITHUB_OUTPUT}"
+          ls -lh "${APK_DIR}"
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: relay-${{ steps.meta.outputs.tag }}-android-apk
+          path: |
+            ${{ steps.artifact.outputs.apk_path }}
+            ${{ steps.artifact.outputs.sha_path }}
+          retention-days: 14
+
+      - name: Publish APK to GitHub Release
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          IS_PRERELEASE: ${{ steps.meta.outputs.is_prerelease }}
+          APK_PATH: ${{ steps.artifact.outputs.apk_path }}
+          SHA_PATH: ${{ steps.artifact.outputs.sha_path }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "Release ${TAG} already exists; uploading/updating APK assets..."
+            gh release upload "${TAG}" "${APK_PATH}" "${SHA_PATH}" --clobber
+          else
+            EXTRA_ARGS=()
+            if [ "${IS_PRERELEASE}" = "true" ]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
+            gh release create "${TAG}" "${APK_PATH}" "${SHA_PATH}" \
+              --title "Relay ${TAG}" \
+              --generate-notes \
+              ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"}
+          fi

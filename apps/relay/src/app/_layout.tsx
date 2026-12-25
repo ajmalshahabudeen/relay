@@ -5,6 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { AnimatedSplashOverlay } from '@/components/animated-icon';
+import { AppUpdateProvider } from '@/components/app-update-overlay';
 import { InAppBannerOverlay } from '@/components/in-app-banner';
 import { IncomingCallOverlay } from '@/components/incoming-call-overlay';
 import {
@@ -82,10 +83,12 @@ export default function RootLayout() {
         <RelayThemeProvider>
           <BlurTargetProvider>
             <RelayProvider>
-              <AuthGateNavigator />
-              <InAppBannerOverlay />
-              <IncomingCallOverlay />
-              <AnimatedSplashOverlay />
+              <AppUpdateProvider>
+                <AuthGateNavigator />
+                <InAppBannerOverlay />
+                <IncomingCallOverlay />
+                <AnimatedSplashOverlay />
+              </AppUpdateProvider>
             </RelayProvider>
           </BlurTargetProvider>
         </RelayThemeProvider>

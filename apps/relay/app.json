@@ -21,6 +21,13 @@
     },
     "android": {
       "package": "app.relay.messenger",
+      "permissions": [
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+        "android.permission.RECORD_AUDIO",
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#A5FB2A",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -93,6 +100,33 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "expo-sharing-extension",
+                  "bundleIdentifier": "app.relay.messenger.expo-sharing-extension",
+                  "entitlements": {
+                    "com.apple.security.application-groups": [
+                      "group.app.relay.messenger"
+                    ]
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "projectId": "5f3b667a-b493-4f23-b18e-436d1723941e"
+      }
     }
   }
 }
