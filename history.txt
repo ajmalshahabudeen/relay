@@ -1,0 +1,8 @@
+[2026-12-25]
+- Request: Add `<meta name="google-site-verification" content="Cb7wkgRki51B-WMG6kwVpetvAJBeWCMtU41zbmmF830" />` to `apps/web/app/layout.tsx`.
+- Actions:
+  - Read `apps/web/node_modules/next/dist/docs/app/api-reference/functions/generate-metadata.md` to confirm Next.js 16.5.1 static `metadata.verification.google` usage.
+  - Updated `apps/web/app/layout.tsx` to import `type { Metadata }` from `"next"` and export `metadata.verification.google` with `"Cb7wkgRki51B-WMG6kwVpetvAJBeWCMtU41zbmmF830"`.
+  - Created `apps/web/app/docs.md` (did not previously exist) documenting the files in `apps/web/app`.
+  - Ran `bun run lint --filter=web && bun run build --filter=web` — both passed (exit code 0; `@workspace/ui:lint`, `web:lint`, and `web:build` all succeeded).
+  - Created `history.txt` (did not previously exist) to track conversation history.
