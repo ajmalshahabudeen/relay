@@ -4,4 +4,4 @@ Layout shell components for the protected Relay Server administrator console.
 
 ## Files & Purposes
 
-- `dashboard-shell.tsx`: Detached pure-black sidebar island, mobile `Sheet` drawer, sticky `.relay-glass-deep` top bar with `ADMIN` badge and `@workspace/ui` `DropdownMenu` account menu, working sign-out flow (`authClient.signOut()`), diagnostic probe links (`/api/health`, `/api/ready`), and subtle `motion` main-panel entrance. Created manually on 2026-12-25.
+- `dashboard-shell.tsx`: Minimal detached pure-black sidebar, mobile `Sheet` drawer, sticky `.relay-glass-deep` header with account dropdown, and `motion` entrance. Sign-out uses `window.location.replace("/login")` to clear client Router Cache and state, plus `pathname`/`user.id` and `pageshow` resets so the sign-out spinner never gets stuck after logging back in. Updated on 2026-12-25.

@@ -36,6 +36,9 @@ import {
   type ResetPasswordInput,
 } from "@/lib/auth-schemas";
 
+const inputClass =
+  "h-11 rounded-2xl border-white/10 bg-[#0a0a0c] px-4 text-foreground placeholder:text-zinc-500";
+
 export function ResetPasswordForm({
   token,
   errorCode,
@@ -64,17 +67,13 @@ export function ResetPasswordForm({
 
   const invalidTokenMessage =
     mapAuthQueryError(errorCode) ||
-    (!token
-      ? "This password reset link is missing a valid token. Request a new link to continue."
-      : null);
+    (!token ? "Reset link is missing or expired." : null);
 
   if (invalidTokenMessage || !token) {
     return (
       <AuthShell
-        backdropWord="EXPIRED"
-        badgeLabel="Reset Link Invalid"
-        title="Link expired or invalid"
-        description="Password reset tokens are single-use and expire after 15 minutes."
+        title="Link expired"
+        description="Request a new reset link to continue."
         footer={
           <Link
             href="/login"
@@ -85,21 +84,23 @@ export function ResetPasswordForm({
         }
       >
         <div className="flex flex-col gap-5">
-          <Alert
-            variant="destructive"
-            className="border-destructive/35 bg-destructive/12"
+          <p
+            role="alert"
+            className="flex items-start gap-2.5 text-sm leading-relaxed text-zinc-300"
           >
-            <WarningCircleIcon weight="fill" />
-            <AlertTitle>Unable to reset password</AlertTitle>
-            <AlertDescription>{invalidTokenMessage}</AlertDescription>
-          </Alert>
+            <WarningCircleIcon
+              weight="fill"
+              className="mt-0.5 size-4.5 shrink-0 text-destructive"
+            />
+            <span>{invalidTokenMessage}</span>
+          </p>
 
           <LinkButton
             href="/forgot-password"
             size="lg"
             className="h-11 w-full rounded-full font-bold"
           >
-            Request a new reset link
+            Request new link
             <ArrowRightIcon weight="bold" />
           </LinkButton>
         </div>
@@ -117,51 +118,45 @@ export function ResetPasswordForm({
 
       if (result.error) {
         setFormError(
-          result.error.message ||
-            "This reset link is invalid or expired. Request a new link."
+          result.error.message || "Reset link is invalid or expired."
         );
         return;
       }
 
-      toast.success("Password reset successfully.");
+      toast.success("Password updated.");
       router.replace("/login?reset=success");
       router.refresh();
     } catch {
-      setFormError("Unable to update password right now. Please try again.");
+      setFormError("Unable to update password. Please try again.");
     }
   };
 
   return (
     <AuthShell
-      backdropWord="RESET"
-      badgeLabel="New Password"
-      title="Choose a new password"
-      description="All existing sessions for this account will be revoked automatically after resetting."
+      title="Reset password"
+      description="Choose a new password. Existing sessions will be signed out."
       footer={
-        <span>
-          Know your password?{" "}
-          <Link
-            href="/login"
-            className="font-semibold text-primary underline underline-offset-4 transition-colors hover:text-primary/80"
-          >
-            Sign in
-          </Link>
-        </span>
+        <Link
+          href="/login"
+          className="font-semibold text-primary underline underline-offset-4 transition-colors hover:text-primary/80"
+        >
+          Back to sign in
+        </Link>
       }
     >
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-4">
         {formError ? (
           <motion.div
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.18 }}
+            transition={{ duration: 0.16 }}
           >
             <Alert
               variant="destructive"
-              className="border-destructive/35 bg-destructive/12"
+              className="border-destructive/30 bg-destructive/10 py-2.5"
             >
               <WarningCircleIcon weight="fill" />
-              <AlertTitle>Reset failed</AlertTitle>
+              <AlertTitle className="sr-only">Error</AlertTitle>
               <AlertDescription>{formError}</AlertDescription>
             </Alert>
           </motion.div>
@@ -169,6 +164,7 @@ export function ResetPasswordForm({
 
         <form
           onSubmit={form.handleSubmit(onSubmit)}
+          autoComplete="off"
           noValidate
           className="flex flex-col gap-5"
         >
@@ -179,10 +175,10 @@ export function ResetPasswordForm({
                 <Input
                   id="reset-password"
                   type={showPassword ? "text" : "password"}
-                  autoComplete="new-password"
-                  placeholder="Create a strong password"
+                  autoComplete="off"
+                  placeholder="Create password"
                   aria-invalid={Boolean(form.formState.errors.password)}
-                  className="h-11 rounded-2xl border-white/10 bg-black/45 ps-4 pe-11 text-foreground placeholder:text-zinc-500"
+                  className={`${inputClass} pe-11`}
                   {...form.register("password")}
                 />
                 <button
@@ -199,23 +195,24 @@ export function ResetPasswordForm({
                 </button>
               </div>
               <FieldError errors={[form.formState.errors.password]} />
-              <PasswordChecklist password={watchedPassword ?? ""} />
+              <PasswordChecklist
+                password={watchedPassword ?? ""}
+                className="pt-1"
+              />
             </Field>
 
             <Field
               data-invalid={Boolean(form.formState.errors.confirmPassword)}
             >
-              <FieldLabel htmlFor="reset-confirm">
-                Confirm new password
-              </FieldLabel>
+              <FieldLabel htmlFor="reset-confirm">Confirm password</FieldLabel>
               <div className="relative">
                 <Input
                   id="reset-confirm"
                   type={showConfirm ? "text" : "password"}
-                  autoComplete="new-password"
-                  placeholder="Re-enter your new password"
+                  autoComplete="off"
+                  placeholder="Repeat password"
                   aria-invalid={Boolean(form.formState.errors.confirmPassword)}
-                  className="h-11 rounded-2xl border-white/10 bg-black/45 ps-4 pe-11 text-foreground placeholder:text-zinc-500"
+                  className={`${inputClass} pe-11`}
                   {...form.register("confirmPassword")}
                 />
                 <button
@@ -248,7 +245,7 @@ export function ResetPasswordForm({
             {form.formState.isSubmitting ? (
               <>
                 <Spinner />
-                Updating password…
+                Updating…
               </>
             ) : (
               <>

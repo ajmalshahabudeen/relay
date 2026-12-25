@@ -47,36 +47,62 @@
     background-color: #a5fb2a;
     color: #0e0f13;
   }
-}
 
-/* Hollow monumental display lettering matching apps/web */
-.relay-outline-text {
-  color: transparent;
-  -webkit-text-stroke: 1.5px rgb(165 251 42 / 32%);
-}
+  /* Keep browser autofill visually identical to dark inputs */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  input:-webkit-autofill:active,
+  textarea:-webkit-autofill,
+  textarea:-webkit-autofill:hover,
+  textarea:-webkit-autofill:focus,
+  select:-webkit-autofill,
+  select:-webkit-autofill:hover,
+  select:-webkit-autofill:focus {
+    -webkit-text-fill-color: oklch(0.975 0.002 106.424) !important;
+    caret-color: #a5fb2a !important;
+    -webkit-box-shadow: 0 0 0 1000px #0a0a0c inset !important;
+    box-shadow: 0 0 0 1000px #0a0a0c inset !important;
+    background-color: #0a0a0c !important;
+    background-image: none !important;
+    color-scheme: dark;
+    transition:
+      background-color 99999s ease-out 0s,
+      color 99999s ease-out 0s;
+  }
 
-@media (min-width: 768px) {
-  .relay-outline-text {
-    -webkit-text-stroke: 2px rgb(165 251 42 / 38%);
+  input:autofill,
+  input:autofill:hover,
+  input:autofill:focus,
+  input:autofill:active {
+    -webkit-text-fill-color: oklch(0.975 0.002 106.424) !important;
+    caret-color: #a5fb2a !important;
+    box-shadow: 0 0 0 1000px #0a0a0c inset !important;
+    background-color: #0a0a0c !important;
+    background-image: none !important;
+    color-scheme: dark;
+    transition:
+      background-color 99999s ease-out 0s,
+      color 99999s ease-out 0s;
   }
 }
 
 /* Deliberate translucent dark glass strictly for floating/overlapping layers.
    Keep -webkit-backdrop-filter BEFORE backdrop-filter so LightningCSS retains both. */
 .relay-glass {
-  background-color: rgb(8 8 10 / 68%);
+  background-color: rgb(8 8 10 / 72%);
   -webkit-backdrop-filter: blur(28px) saturate(145%);
   backdrop-filter: blur(28px) saturate(145%);
 }
 
 .relay-glass-subtle {
-  background-color: rgb(10 10 13 / 56%);
+  background-color: rgb(10 10 13 / 58%);
   -webkit-backdrop-filter: blur(24px) saturate(135%);
   backdrop-filter: blur(24px) saturate(135%);
 }
 
 .relay-glass-deep {
-  background-color: rgb(6 6 8 / 78%);
+  background-color: rgb(6 6 8 / 80%);
   -webkit-backdrop-filter: blur(32px) saturate(150%);
   backdrop-filter: blur(32px) saturate(150%);
 }

@@ -165,3 +165,18 @@
   - `bun run build --filter=relay-server` — passed (Next.js 16.5.3 Turbopack standalone; all routes and `ƒ Proxy (Middleware)` built).
   - Confirmed compiled `.next/static/chunks/*.css` retains both `-webkit-backdrop-filter` and standard `backdrop-filter`.
   - Smoke-tested standalone server on `127.0.0.1:38499`: `/`, `/login`, `/register`, `/forgot-password`, and `/reset-password` returned `200`; `/dashboard` and `/dashboard/settings?tab=1` redirected `307` → `/login?next=...` with `Cache-Control: no-store, max-age=0` and `X-Frame-Options: DENY`; forged cookie returned `NEXT_REDIRECT` stream with zero protected content (`STATUS_CHECK_BODY_CONTAINS_OPERATOR=False`).
+
+[2026-12-25]
+- Request: Improve `apps/relay-server` auth and dashboard UI: (1) disable autocomplete popups and remove browser autofill color changes, (2) fix stuck sign-out loading spinner after logging back in without full refresh, (3) make `/register` landscape on desktop while keeping mobile stacked, and (4) strip AI-slop tags, badges, footer boilerplate, and tech-stack labels across auth pages, home, and dashboard (`https://impeccable.style/slop/`).
+- Actions:
+  - Autofill & autocomplete: Added `:-webkit-autofill` and `:autofill` dark-input overrides (`#0a0a0c` inset box-shadow, `#a5fb2a` caret, light text fill, long transition) in `app/relay.css`; set `autoComplete="off"` on all auth forms and inputs (plus `spellCheck={false}` on email/token inputs) and matched input background to `#0a0a0c`.
+  - Sign-out bug fix (`components/dashboard/dashboard-shell.tsx`): Replaced `router.replace("/login")` with `window.location.replace("/login")` so full navigation clears Next.js Client Router Cache and stale React state, and added `pathname`/`user.id` and `pageshow` resets so `signingOut` never stays stuck.
+  - Landscape `/register` (`components/auth/auth-shell.tsx`, `auth-page-skeleton.tsx`, `register-form.tsx`, `app/(auth)/register/page.tsx`): Added `layout="split"` (`max-w-[880px]` two-column card on `lg+`: heading, description, concise notice, and live `PasswordChecklist` on left; form with side-by-side password inputs on right; mobile keeps exact stacked layout with checklist beneath passwords).
+  - De-slop pass: Removed eyebrow badges, `"Admin only"`/`"Admin Console"`/`"Self-hosted · Admin gated"` tags, secondary ghost words (`AUTH`, `SIGN IN`, `NODE`, `ADMIN`), footer boilerplate (`Port 38490 · Next.js + Better Auth`, `Zero analytics · Admin access enforced`), tech-stack mentions (`PostgreSQL`, `Better Auth`, `session DAL`, `ADMIN_SETUP_TOKEN`, `Relay Mail`), and nested alert/checklist boxes across `auth-shell.tsx`, `login-form.tsx`, `register-form.tsx`, `forgot-password-form.tsx`, `reset-password-form.tsx`, `password-checklist.tsx`, `app/page.tsx`, `app/layout.tsx`, `dashboard-shell.tsx`, and `app/dashboard/page.tsx`.
+  - Updated `docs.md` in `apps/relay-server/app`, `app/dashboard`, `components/auth`, and `components/dashboard`.
+- Verified:
+  - Slop string scan across `apps/relay-server/app` and `apps/relay-server/components` returned zero matches.
+  - `bun run lint --filter=relay-server` — passed (`@workspace/ui:lint` + `relay-server:lint`).
+  - `bun --cwd apps/relay-server run typecheck` — passed (0 errors).
+  - `bun run build --filter=relay-server` — passed (Next.js 16.5.3 Turbopack standalone).
+

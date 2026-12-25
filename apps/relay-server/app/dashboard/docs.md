@@ -5,4 +5,4 @@ Administrator-only Relay Server console routes protected by both `proxy.ts` (opt
 ## Files & Purposes
 
 - `layout.tsx`: Server Component layout wrapping all `/dashboard/*` segments in a `<Suspense>` boundary (`cacheComponents: true` compatible) that verifies the administrator session via `requireAdminSession()` and renders `<DashboardShell />`. Created manually on 2026-12-25.
-- `page.tsx`: Admin overview page (`/dashboard`) performing a defense-in-depth `requireAdminSession()` check and rendering verified operator identity, account security badges, access policy summary, and live probe links (`/api/health`, `/api/ready`). Replaced placeholder on 2026-12-25.
+- `page.tsx`: Clean admin overview (`/dashboard`) performing a defense-in-depth `requireAdminSession()` check and rendering flat hairline-separated account details (`email`, `role`, `twoFactorEnabled`, session expiry) plus Health and Readiness links with no decorative badges or tech-stack jargon. Updated on 2026-12-25.

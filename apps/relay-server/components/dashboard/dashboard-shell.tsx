@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -12,7 +12,6 @@ import {
   HouseIcon,
   ListIcon,
   PulseIcon,
-  ShieldCheckIcon,
   SignOutIcon,
   SquaresFourIcon,
 } from "@phosphor-icons/react";
@@ -23,7 +22,6 @@ import {
   AvatarFallback,
   AvatarImage,
 } from "@workspace/ui/components/avatar";
-import { Badge } from "@workspace/ui/components/badge";
 import { Button } from "@workspace/ui/components/button";
 import {
   DropdownMenu,
@@ -61,15 +59,15 @@ const PRIMARY_NAV = [
   },
 ] as const;
 
-const PROBE_LINKS = [
+const STATUS_LINKS = [
   {
     href: "/api/health",
-    label: "Liveness probe",
+    label: "Health",
     icon: HeartbeatIcon,
   },
   {
     href: "/api/ready",
-    label: "Readiness probe",
+    label: "Readiness",
     icon: PulseIcon,
   },
 ] as const;
@@ -88,7 +86,19 @@ export function DashboardShell({
 
   const initials = getInitials(user.name, user.email);
 
+  // Ensure sign-out spinner resets on route/account transitions or bfcache restore.
+  useEffect(() => {
+    setSigningOut(false);
+  }, [pathname, user.id]);
+
+  useEffect(() => {
+    const handlePageShow = () => setSigningOut(false);
+    window.addEventListener("pageshow", handlePageShow);
+    return () => window.removeEventListener("pageshow", handlePageShow);
+  }, []);
+
   const handleSignOut = async () => {
+    if (signingOut) return;
     setSigningOut(true);
     try {
       const result = await authClient.signOut();
@@ -97,9 +107,8 @@ export function DashboardShell({
         setSigningOut(false);
         return;
       }
-      toast.success("Signed out.");
-      router.replace("/login");
-      router.refresh();
+      // Full navigation clears Next.js client router cache and auth component state.
+      window.location.replace("/login");
     } catch {
       toast.error("Unable to sign out. Please try again.");
       setSigningOut(false);
@@ -108,7 +117,7 @@ export function DashboardShell({
 
   const renderNavContent = (onNavigate?: () => void) => (
     <div className="flex h-full flex-col justify-between gap-6 p-4">
-      <div className="flex flex-col gap-6">
+      <div className="flex flex-col gap-7">
         <Link
           href="/dashboard"
           onClick={onNavigate}
@@ -116,27 +125,19 @@ export function DashboardShell({
         >
           <Image
             src="/logo.png"
-            alt="Relay logo"
-            width={34}
-            height={34}
+            alt="Relay"
+            width={32}
+            height={32}
             priority
-            className="size-8.5 rounded-xl object-cover"
+            className="size-8 rounded-xl object-cover"
           />
-          <div className="flex flex-col">
-            <span className="text-sm font-bold tracking-tight text-foreground">
-              Relay Server
-            </span>
-            <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-              Admin Console
-            </span>
-          </div>
+          <span className="text-sm font-bold tracking-tight text-foreground">
+            Relay
+          </span>
         </Link>
 
-        <nav aria-label="Dashboard navigation" className="flex flex-col gap-5">
+        <nav aria-label="Dashboard navigation" className="flex flex-col gap-6">
           <div className="flex flex-col gap-1">
-            <span className="px-3 pb-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-              Console
-            </span>
             {PRIMARY_NAV.map((item) => {
               const Icon = item.icon;
               const active = item.exact
@@ -165,10 +166,7 @@ export function DashboardShell({
           </div>
 
           <div className="flex flex-col gap-1">
-            <span className="px-3 pb-1 font-mono text-[10px] uppercase tracking-[0.14em] text-muted-foreground">
-              Diagnostics
-            </span>
-            {PROBE_LINKS.map((item) => {
+            {STATUS_LINKS.map((item) => {
               const Icon = item.icon;
               return (
                 <a
@@ -180,7 +178,7 @@ export function DashboardShell({
                   className="flex items-center justify-between gap-2 rounded-2xl px-3 py-2.5 text-sm font-medium text-zinc-300 transition-colors outline-none hover:bg-white/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary"
                 >
                   <span className="inline-flex items-center gap-2.5">
-                    <Icon weight="bold" className="size-4 text-primary" />
+                    <Icon weight="bold" className="size-4 text-muted-foreground" />
                     {item.label}
                   </span>
                   <ArrowSquareOutIcon
@@ -196,7 +194,7 @@ export function DashboardShell({
               className="flex items-center gap-2.5 rounded-2xl px-3 py-2.5 text-sm font-medium text-zinc-300 transition-colors outline-none hover:bg-white/8 hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary"
             >
               <HouseIcon weight="bold" className="size-4 text-muted-foreground" />
-              Server home
+              Home
             </Link>
           </div>
         </nav>
@@ -204,7 +202,7 @@ export function DashboardShell({
 
       <div className="flex flex-col gap-3">
         <Separator className="bg-white/10" />
-        <div className="flex items-center gap-2.5 rounded-2xl bg-white/4 px-3 py-2.5 ring-1 ring-white/8">
+        <div className="flex items-center gap-2.5 px-2 py-1">
           <Avatar size="default">
             {user.image ? <AvatarImage src={user.image} alt={user.name} /> : null}
             <AvatarFallback className="bg-primary/15 text-xs font-bold text-primary">
@@ -235,7 +233,7 @@ export function DashboardShell({
           ) : (
             <SignOutIcon weight="bold" className="size-3.5" />
           )}
-          Sign out
+          {signingOut ? "Signing out…" : "Sign out"}
         </Button>
       </div>
     </div>
@@ -243,8 +241,8 @@ export function DashboardShell({
 
   return (
     <div className="min-h-svh w-full bg-black p-3 sm:p-4 md:p-5">
-      <div className="mx-auto grid min-h-[calc(100svh-1.5rem)] w-full max-w-[1440px] gap-3 sm:min-h-[calc(100svh-2rem)] sm:gap-4 md:min-h-[calc(100svh-2.5rem)] lg:grid-cols-[268px_minmax(0,1fr)]">
-        {/* Detached desktop sidebar island */}
+      <div className="mx-auto grid min-h-[calc(100svh-1.5rem)] w-full max-w-[1440px] gap-3 sm:min-h-[calc(100svh-2rem)] sm:gap-4 md:min-h-[calc(100svh-2.5rem)] lg:grid-cols-[248px_minmax(0,1fr)]">
+        {/* Detached desktop sidebar */}
         <aside className="hidden rounded-[2rem] bg-[#070709] ring-1 ring-white/10 lg:block">
           {renderNavContent()}
         </aside>
@@ -255,26 +253,17 @@ export function DashboardShell({
           onOpenChange={setMobileOpen}
           side="left"
           showCloseButton={false}
-          className="w-[280px] border-e border-white/10 bg-[#070709] p-0"
+          className="w-[272px] border-e border-white/10 bg-[#070709] p-0"
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>Relay Server navigation</SheetTitle>
-            <SheetDescription>
-              Admin console routes and diagnostic links.
-            </SheetDescription>
+            <SheetTitle>Navigation</SheetTitle>
+            <SheetDescription>Routes and status links.</SheetDescription>
           </SheetHeader>
           {renderNavContent(() => setMobileOpen(false))}
         </Sheet>
 
         {/* Main detached content island */}
         <div className="relative flex min-w-0 flex-col overflow-hidden rounded-[2rem] bg-[#070709] ring-1 ring-white/10 sm:rounded-[2.5rem]">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -top-12 -right-8 select-none font-extrabold leading-[0.8] tracking-[-0.06em] text-white/[0.025] text-[clamp(5.5rem,14vw,13rem)]"
-          >
-            ADMIN
-          </div>
-
           <header className="relay-glass-deep sticky top-0 z-20 flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3 sm:px-6 sm:py-3.5">
             <div className="flex items-center gap-3">
               <Button
@@ -287,15 +276,9 @@ export function DashboardShell({
               >
                 <ListIcon weight="bold" />
               </Button>
-              <div className="flex items-center gap-2.5">
-                <Badge className="bg-primary text-[10px] font-bold uppercase tracking-[0.1em] text-primary-foreground">
-                  <ShieldCheckIcon weight="fill" className="size-3" />
-                  Admin
-                </Badge>
-                <span className="hidden text-sm font-medium text-muted-foreground sm:inline">
-                  Relay Server Control Console
-                </span>
-              </div>
+              <span className="text-sm font-semibold text-foreground">
+                Overview
+              </span>
             </div>
 
             <DropdownMenuTrigger>
@@ -322,13 +305,13 @@ export function DashboardShell({
               </Button>
               <DropdownMenu
                 placement="bottom end"
-                className="relay-glass-deep w-60 border border-white/14"
+                className="relay-glass-deep w-56 border border-white/14"
               >
                 <DropdownMenuLabel className="flex flex-col gap-0.5 py-2.5">
                   <span className="text-sm font-semibold text-foreground">
                     {user.name}
                   </span>
-                  <span className="truncate font-mono text-[11px] font-normal text-muted-foreground">
+                  <span className="truncate text-[11px] font-normal text-muted-foreground">
                     {user.email}
                   </span>
                 </DropdownMenuLabel>
@@ -347,7 +330,7 @@ export function DashboardShell({
                   }}
                 >
                   <HouseIcon weight="bold" />
-                  Server home
+                  Home
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem
@@ -367,8 +350,8 @@ export function DashboardShell({
           <motion.main
             initial={{ opacity: 0, y: 10 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 flex flex-1 flex-col gap-6 p-5 sm:p-7 lg:p-9"
+            transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+            className="relative z-10 flex flex-1 flex-col gap-8 p-6 sm:p-8 lg:p-10"
           >
             {children}
           </motion.main>

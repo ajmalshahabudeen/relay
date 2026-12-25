@@ -31,7 +31,7 @@ async function RegisterContent() {
 
 export default function RegisterPage() {
   return (
-    <Suspense fallback={<AuthPageSkeleton />}>
+    <Suspense fallback={<AuthPageSkeleton wide />}>
       <RegisterContent />
     </Suspense>
   );

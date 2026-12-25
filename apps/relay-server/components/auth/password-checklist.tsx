@@ -1,13 +1,20 @@
 "use client";
 
 import { CheckCircleIcon, CircleIcon } from "@phosphor-icons/react";
+import { cn } from "@workspace/ui/lib/utils";
 import { passwordRules } from "@/lib/auth-schemas";
 
-export function PasswordChecklist({ password }: { password: string }) {
+export function PasswordChecklist({
+  password,
+  className,
+}: {
+  password: string;
+  className?: string;
+}) {
   return (
     <ul
       aria-label="Password requirements"
-      className="grid grid-cols-1 gap-1.5 rounded-2xl border border-white/8 bg-black/35 p-3 sm:grid-cols-2"
+      className={cn("grid grid-cols-1 gap-1.5 sm:grid-cols-2", className)}
     >
       {passwordRules.map((rule) => {
         const met = rule.test(password);
@@ -23,7 +30,7 @@ export function PasswordChecklist({ password }: { password: string }) {
             {met ? (
               <CheckCircleIcon weight="fill" className="size-3.5 shrink-0" />
             ) : (
-              <CircleIcon weight="bold" className="size-3.5 shrink-0 opacity-60" />
+              <CircleIcon weight="bold" className="size-3.5 shrink-0 opacity-55" />
             )}
             <span>{rule.label}</span>
           </li>

@@ -2,181 +2,120 @@ import { Suspense } from "react";
 import type { Metadata } from "next";
 import {
   ArrowUpRightIcon,
-  CheckCircleIcon,
   HeartbeatIcon,
-  LockKeyIcon,
   PulseIcon,
-  ShieldCheckIcon,
 } from "@phosphor-icons/react/dist/ssr";
-import { Badge } from "@workspace/ui/components/badge";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@workspace/ui/components/card";
+import { Separator } from "@workspace/ui/components/separator";
 import { Skeleton } from "@workspace/ui/components/skeleton";
 import { requireAdminSession } from "@/lib/auth-session";
 
 export const metadata: Metadata = {
   title: "Dashboard",
-  description: "Relay Server administrator overview.",
+  description: "Relay Server overview.",
 };
 
 async function DashboardOverview() {
   const session = await requireAdminSession();
 
-  return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge
-            variant="outline"
-            className="border-primary/35 bg-primary/10 text-primary"
-          >
-            <ShieldCheckIcon weight="fill" className="size-3.5" />
-            Authenticated Admin
-          </Badge>
-          <Badge
-            variant="outline"
-            className="border-white/12 bg-white/4 text-muted-foreground"
-          >
-            <LockKeyIcon weight="bold" className="size-3" />
-            Protected by proxy + session DAL
-          </Badge>
-        </div>
+  const expiryLabel = new Date(session.expiresAt).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
 
+  return (
+    <div className="flex max-w-4xl flex-col gap-10">
+      <div className="flex flex-col gap-2">
         <h1 className="text-balance text-3xl font-extrabold tracking-[-0.04em] text-foreground sm:text-4xl">
-          Welcome, {session.user.name}.
+          Welcome, {session.user.name}
         </h1>
-        <p className="max-w-2xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
-          This route is verified on every request against PostgreSQL. Non-admin
-          accounts, pending registrations, and banned users are blocked from
-          entering.
+        <p className="text-sm text-muted-foreground sm:text-base">
+          Your account details and server status checks.
         </p>
       </div>
 
-      <div className="grid gap-4 md:grid-cols-3">
-        <Card className="relay-glass-subtle rounded-4xl border border-white/10 bg-transparent shadow-none ring-0">
-          <CardHeader>
-            <CardDescription className="font-mono text-[11px] uppercase tracking-[0.14em]">
-              Operator
-            </CardDescription>
-            <CardTitle className="text-lg font-bold text-foreground">
-              {session.user.name}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
-            <span className="truncate font-mono text-foreground">
+      <section aria-label="Account" className="flex flex-col gap-4">
+        <h2 className="text-sm font-semibold text-foreground">Account</h2>
+        <Separator className="bg-white/10" />
+        <dl className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="flex flex-col gap-1">
+            <dt className="text-xs text-muted-foreground">Email</dt>
+            <dd className="truncate text-sm font-medium text-foreground">
               {session.user.email}
-            </span>
-            <span className="inline-flex items-center gap-1.5 text-primary">
-              <CheckCircleIcon weight="fill" className="size-3.5" />
-              Role: {session.user.role}
-            </span>
-          </CardContent>
-        </Card>
-
-        <Card className="relay-glass-subtle rounded-4xl border border-white/10 bg-transparent shadow-none ring-0">
-          <CardHeader>
-            <CardDescription className="font-mono text-[11px] uppercase tracking-[0.14em]">
-              Account security
-            </CardDescription>
-            <CardTitle className="text-lg font-bold text-foreground">
-              {session.user.twoFactorEnabled ? "2FA enabled" : "Password active"}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2 text-xs text-muted-foreground">
-            <span>
-              Email verification:{" "}
-              <strong className="text-foreground">
-                {session.user.emailVerified ? "Verified" : "Unverified"}
-              </strong>
-            </span>
-            <span>
-              Session expires:{" "}
-              <strong className="font-mono text-foreground">
-                {new Date(session.expiresAt).toLocaleDateString("en-US", {
-                  month: "short",
-                  day: "numeric",
-                  year: "numeric",
-                })}
-              </strong>
-            </span>
-          </CardContent>
-        </Card>
-
-        <Card className="relay-glass-subtle rounded-4xl border border-white/10 bg-transparent shadow-none ring-0">
-          <CardHeader>
-            <CardDescription className="font-mono text-[11px] uppercase tracking-[0.14em]">
-              Access policy
-            </CardDescription>
-            <CardTitle className="text-lg font-bold text-foreground">
-              Admin-only gate
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-2 text-xs leading-relaxed text-muted-foreground">
-            <span>
-              First-time email registration claims the single admin account via
-              PostgreSQL advisory lock.
-            </span>
-            <span>Web OAuth and subsequent sign-ups remain locked pending approval.</span>
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="grid gap-4 sm:grid-cols-2">
-        <a
-          href="/api/health"
-          target="_blank"
-          rel="noreferrer"
-          className="group relay-glass-subtle flex items-center justify-between gap-4 rounded-4xl border border-white/10 p-6 transition-colors outline-none hover:border-primary/40 hover:bg-white/6 focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          <div className="flex items-center gap-4">
-            <span className="flex size-11 items-center justify-center rounded-2xl bg-primary/15 text-primary">
-              <HeartbeatIcon weight="fill" className="size-5" />
-            </span>
-            <div className="flex flex-col gap-0.5">
-              <span className="text-sm font-bold text-foreground">
-                Liveness endpoint
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                GET /api/health
-              </span>
-            </div>
+            </dd>
           </div>
-          <ArrowUpRightIcon
-            weight="bold"
-            className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
-          />
-        </a>
-
-        <a
-          href="/api/ready"
-          target="_blank"
-          rel="noreferrer"
-          className="group relay-glass-subtle flex items-center justify-between gap-4 rounded-4xl border border-white/10 p-6 transition-colors outline-none hover:border-primary/40 hover:bg-white/6 focus-visible:ring-2 focus-visible:ring-primary"
-        >
-          <div className="flex items-center gap-4">
-            <span className="flex size-11 items-center justify-center rounded-2xl bg-primary/15 text-primary">
-              <PulseIcon weight="fill" className="size-5" />
-            </span>
-            <div className="flex flex-col gap-0.5">
-              <span className="text-sm font-bold text-foreground">
-                Readiness endpoint
-              </span>
-              <span className="font-mono text-xs text-muted-foreground">
-                GET /api/ready
-              </span>
-            </div>
+          <div className="flex flex-col gap-1">
+            <dt className="text-xs text-muted-foreground">Role</dt>
+            <dd className="text-sm font-medium capitalize text-foreground">
+              {session.user.role}
+            </dd>
           </div>
-          <ArrowUpRightIcon
-            weight="bold"
-            className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
-          />
-        </a>
-      </div>
+          <div className="flex flex-col gap-1">
+            <dt className="text-xs text-muted-foreground">Two-factor</dt>
+            <dd className="text-sm font-medium text-foreground">
+              {session.user.twoFactorEnabled ? "Enabled" : "Off"}
+            </dd>
+          </div>
+          <div className="flex flex-col gap-1">
+            <dt className="text-xs text-muted-foreground">Session expires</dt>
+            <dd className="text-sm font-medium text-foreground">
+              {expiryLabel}
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section aria-label="Server status" className="flex flex-col gap-4">
+        <h2 className="text-sm font-semibold text-foreground">Status checks</h2>
+        <Separator className="bg-white/10" />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <a
+            href="/api/health"
+            target="_blank"
+            rel="noreferrer"
+            className="group flex items-center justify-between gap-4 rounded-3xl border border-white/10 bg-white/[0.02] p-5 transition-colors outline-none hover:border-primary/40 hover:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <div className="flex items-center gap-3.5">
+              <HeartbeatIcon weight="bold" className="size-5 text-primary" />
+              <div className="flex flex-col gap-0.5">
+                <span className="text-sm font-semibold text-foreground">
+                  Health
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  Check if the server is responding
+                </span>
+              </div>
+            </div>
+            <ArrowUpRightIcon
+              weight="bold"
+              className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
+            />
+          </a>
+
+          <a
+            href="/api/ready"
+            target="_blank"
+            rel="noreferrer"
+            className="group flex items-center justify-between gap-4 rounded-3xl border border-white/10 bg-white/[0.02] p-5 transition-colors outline-none hover:border-primary/40 hover:bg-white/[0.05] focus-visible:ring-2 focus-visible:ring-primary"
+          >
+            <div className="flex items-center gap-3.5">
+              <PulseIcon weight="bold" className="size-5 text-primary" />
+              <div className="flex flex-col gap-0.5">
+                <span className="text-sm font-semibold text-foreground">
+                  Readiness
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  Verify database and backend services
+                </span>
+              </div>
+            </div>
+            <ArrowUpRightIcon
+              weight="bold"
+              className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:text-primary"
+            />
+          </a>
+        </div>
+      </section>
     </div>
   );
 }
@@ -185,12 +124,17 @@ export default function DashboardPage() {
   return (
     <Suspense
       fallback={
-        <div className="flex flex-col gap-6">
+        <div className="flex max-w-4xl flex-col gap-8">
           <Skeleton className="h-10 w-64 rounded-2xl bg-white/8" />
-          <div className="grid gap-4 md:grid-cols-3">
-            <Skeleton className="h-32 rounded-4xl bg-white/6" />
-            <Skeleton className="h-32 rounded-4xl bg-white/6" />
-            <Skeleton className="h-32 rounded-4xl bg-white/6" />
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <Skeleton className="h-16 rounded-2xl bg-white/6" />
+            <Skeleton className="h-16 rounded-2xl bg-white/6" />
+            <Skeleton className="h-16 rounded-2xl bg-white/6" />
+            <Skeleton className="h-16 rounded-2xl bg-white/6" />
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Skeleton className="h-24 rounded-3xl bg-white/6" />
+            <Skeleton className="h-24 rounded-3xl bg-white/6" />
           </div>
         </div>
       }

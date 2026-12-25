@@ -31,6 +31,9 @@ import {
   type ForgotPasswordInput,
 } from "@/lib/auth-schemas";
 
+const inputClass =
+  "h-11 rounded-2xl border-white/10 bg-[#0a0a0c] px-4 text-foreground placeholder:text-zinc-500";
+
 export function ForgotPasswordForm() {
   const [formError, setFormError] = useState("");
   const [submittedEmail, setSubmittedEmail] = useState<string | null>(null);
@@ -52,33 +55,27 @@ export function ForgotPasswordForm() {
 
       if (result.error) {
         setFormError(
-          result.error.message ||
-            "Unable to process your request right now. Please try again."
+          result.error.message || "Unable to send reset link. Try again."
         );
         return;
       }
 
       setSubmittedEmail(values.email);
     } catch {
-      setFormError(
-        "Unable to contact the authentication service. Please try again."
-      );
+      setFormError("Could not reach the server. Please try again.");
     }
   };
 
   return (
     <AuthShell
-      backdropWord="RECOVER"
-      badgeLabel="Password Recovery"
-      title={submittedEmail ? "Check your inbox" : "Forgot your password?"}
+      title={submittedEmail ? "Check your email" : "Forgot password"}
       description={
         submittedEmail
-          ? "We never disclose whether an account exists. Eligible administrator emails receive a single-use reset link."
-          : "Enter your administrator email address and we will send a password reset link that expires in 15 minutes."
+          ? "If an eligible account matches, a link is on the way."
+          : "Enter your email to receive a reset link."
       }
       footer={
         <span>
-          Remembered your password?{" "}
           <Link
             href="/login"
             className="font-semibold text-primary underline underline-offset-4 transition-colors hover:text-primary/80"
@@ -92,25 +89,25 @@ export function ForgotPasswordForm() {
         {submittedEmail ? (
           <motion.div
             key="sent"
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
             className="flex flex-col gap-5"
           >
-            <Alert className="border-primary/30 bg-primary/10 text-foreground">
-              <EnvelopeSimpleIcon weight="fill" className="text-primary" />
-              <AlertTitle className="text-foreground">
-                Reset link requested
-              </AlertTitle>
-              <AlertDescription className="text-zinc-300">
-                If an active administrator account exists for{" "}
-                <strong className="text-foreground">{submittedEmail}</strong>, a
-                reset link has been queued via Relay Mail.
-              </AlertDescription>
-            </Alert>
+            <p className="flex items-start gap-2.5 text-sm leading-relaxed text-zinc-300">
+              <EnvelopeSimpleIcon
+                weight="fill"
+                className="mt-0.5 size-4.5 shrink-0 text-primary"
+              />
+              <span>
+                Sent to{" "}
+                <strong className="text-foreground">{submittedEmail}</strong>.
+                Links expire after 15 minutes.
+              </span>
+            </p>
 
-            <div className="flex flex-col gap-2.5">
+            <div className="flex flex-col gap-2">
               <LinkButton
                 href="/login"
                 size="lg"
@@ -129,32 +126,33 @@ export function ForgotPasswordForm() {
                 }}
                 className="w-full rounded-full text-muted-foreground hover:text-foreground"
               >
-                Try a different email
+                Use another email
               </Button>
             </div>
           </motion.div>
         ) : (
           <motion.div
             key="form"
-            initial={{ opacity: 0, y: 10 }}
+            initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
-            className="flex flex-col gap-5"
+            exit={{ opacity: 0, y: -8 }}
+            transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+            className="flex flex-col gap-4"
           >
             {formError ? (
               <Alert
                 variant="destructive"
-                className="border-destructive/35 bg-destructive/12"
+                className="border-destructive/30 bg-destructive/10 py-2.5"
               >
                 <WarningCircleIcon weight="fill" />
-                <AlertTitle>Request failed</AlertTitle>
+                <AlertTitle className="sr-only">Error</AlertTitle>
                 <AlertDescription>{formError}</AlertDescription>
               </Alert>
             ) : null}
 
             <form
               onSubmit={form.handleSubmit(onSubmit)}
+              autoComplete="off"
               noValidate
               className="flex flex-col gap-5"
             >
@@ -164,10 +162,11 @@ export function ForgotPasswordForm() {
                   <Input
                     id="forgot-email"
                     type="email"
-                    autoComplete="email"
-                    placeholder="admin@example.com"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="name@example.com"
                     aria-invalid={Boolean(form.formState.errors.email)}
-                    className="h-11 rounded-2xl border-white/10 bg-black/45 px-4 text-foreground placeholder:text-zinc-500"
+                    className={inputClass}
                     {...form.register("email")}
                   />
                   <FieldError errors={[form.formState.errors.email]} />
@@ -183,7 +182,7 @@ export function ForgotPasswordForm() {
                 {form.formState.isSubmitting ? (
                   <>
                     <Spinner />
-                    Sending link…
+                    Sending…
                   </>
                 ) : (
                   <>

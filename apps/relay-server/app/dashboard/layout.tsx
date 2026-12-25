@@ -6,7 +6,7 @@ import { requireAdminSession } from "@/lib/auth-session";
 function DashboardLayoutSkeleton() {
   return (
     <div className="min-h-svh w-full bg-black p-3 sm:p-4 md:p-5">
-      <div className="mx-auto grid min-h-[calc(100svh-1.5rem)] w-full max-w-[1440px] gap-3 sm:min-h-[calc(100svh-2rem)] sm:gap-4 md:min-h-[calc(100svh-2.5rem)] lg:grid-cols-[268px_minmax(0,1fr)]">
+      <div className="mx-auto grid min-h-[calc(100svh-1.5rem)] w-full max-w-[1440px] gap-3 sm:min-h-[calc(100svh-2rem)] sm:gap-4 md:min-h-[calc(100svh-2.5rem)] lg:grid-cols-[248px_minmax(0,1fr)]">
         <div className="hidden rounded-[2rem] bg-[#070709] p-4 ring-1 ring-white/10 lg:flex lg:flex-col lg:gap-6">
           <Skeleton className="h-10 w-40 rounded-2xl bg-white/8" />
           <Skeleton className="h-10 w-full rounded-2xl bg-primary/20" />

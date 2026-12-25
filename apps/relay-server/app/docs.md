@@ -4,9 +4,9 @@ Next.js App Router pages, layout, pure-black theme styles, auth route group, pro
 
 ## Files & Purposes
 
-- `layout.tsx`: Root App Router layout matching `apps/web/app/layout.tsx`, locked to pure-black dark mode (`<html className="dark">`), loading `Manrope` (400–800) and `Geist_Mono`, importing `@workspace/ui/globals.css` and `./relay.css`, exporting `viewport` and `metadata` (with `robots: { index: false, follow: false }` and Relay icons), and wrapping children in `AppProviders`. Updated on 2026-12-25.
-- `relay.css`: Pure-black theme overrides (`#000000` canvas, `#0c0c0e` card, `#a5fb2a` primary, `#0e0f13` primary-foreground, sidebar tokens, `.relay-outline-text`, and `.relay-glass` / `.relay-glass-subtle` / `.relay-glass-deep` with `-webkit-backdrop-filter` before `backdrop-filter`). Created manually on 2026-12-25 matching `apps/web/app/relay.css`.
-- `page.tsx`: Pure-black detached-island server entry linking dynamically (behind `<Suspense>`) to first-time admin setup (`/register`), `/login`, or `/dashboard`, plus `/api/health` and `/api/ready`. Replaced starter page on 2026-12-25.
+- `layout.tsx`: Root App Router layout matching `apps/web/app/layout.tsx`, locked to pure-black dark mode (`<html className="dark">`), loading `Manrope` (400–800) and `Geist_Mono`, importing `@workspace/ui/globals.css` and `./relay.css`, exporting `viewport` and concise `metadata` (`robots: { index: false, follow: false }` and Relay icons), and wrapping children in `AppProviders`. Updated on 2026-12-25.
+- `relay.css`: Pure-black theme overrides (`#000000` canvas, `#0c0c0e` card, `#a5fb2a` primary, `#0e0f13` primary-foreground, sidebar tokens, `:-webkit-autofill` / `:autofill` dark-input overrides keeping `#0a0a0c` fill and light text, and `.relay-glass` / `.relay-glass-subtle` / `.relay-glass-deep` with `-webkit-backdrop-filter` before `backdrop-filter`). Updated on 2026-12-25.
+- `page.tsx`: Minimal pure-black detached-island entry linking dynamically (behind `<Suspense>`) to first-time admin setup (`/register`), `/login`, or `/dashboard`, with quiet Health and Readiness footer links and no extra badges or tech-stack copy. Updated on 2026-12-25.
 - `globals.css`: Legacy starter stylesheet retained unused after migrating `layout.tsx` to `@workspace/ui/globals.css` + `./relay.css`.
 - `favicon.ico`: Relay site icon.
 - `(auth)/`: Route group for `/login`, `/register`, `/forgot-password`, and `/reset-password` (documented in `(auth)/docs.md`).

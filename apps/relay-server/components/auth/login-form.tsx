@@ -12,7 +12,6 @@ import {
   EyeIcon,
   EyeSlashIcon,
   PaperPlaneTiltIcon,
-  ShieldWarningIcon,
   WarningCircleIcon,
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
@@ -50,6 +49,9 @@ import {
 } from "@/lib/auth-schemas";
 
 type TwoFactorMethod = "totp" | "otp";
+
+const inputClass =
+  "h-11 rounded-2xl border-white/10 bg-[#0a0a0c] px-4 text-foreground placeholder:text-zinc-500";
 
 export function LoginForm({
   isFirstRun,
@@ -108,8 +110,7 @@ export function LoginForm({
 
       if (result.error) {
         setFormError(
-          result.error.message ||
-            "Invalid credentials or missing administrator access."
+          result.error.message || "Invalid credentials or access denied."
         );
         return;
       }
@@ -123,13 +124,10 @@ export function LoginForm({
         return;
       }
 
-      toast.success("Signed in to Relay Server");
       router.replace(safeNext);
       router.refresh();
     } catch {
-      setFormError(
-        "Unable to sign in right now. Verify the server and database are reachable."
-      );
+      setFormError("Could not reach the server. Please try again.");
     }
   };
 
@@ -140,18 +138,15 @@ export function LoginForm({
       const result = await authClient.twoFactor.sendOtp();
       if (result.error) {
         setFormError(
-          result.error.message ||
-            "Unable to send a verification email. Check SMTP configuration."
+          result.error.message || "Unable to send verification code."
         );
         return;
       }
       setTwoFactorMethod("otp");
       setOtpSent(true);
-      toast.success("Verification code sent to your email.");
+      toast.success("Verification code sent.");
     } catch {
-      setFormError(
-        "Unable to send a verification email. Check SMTP configuration."
-      );
+      setFormError("Unable to send verification code.");
     } finally {
       setSendingOtp(false);
     }
@@ -172,7 +167,6 @@ export function LoginForm({
         return;
       }
 
-      toast.success("Two-factor check passed");
       router.replace(safeNext);
       router.refresh();
     } catch {
@@ -185,19 +179,13 @@ export function LoginForm({
 
   return (
     <AuthShell
-      backdropWord="SIGN IN"
-      badgeLabel={step === "two-factor" ? "2FA Verification" : "Admin Sign-In"}
-      title={
-        step === "two-factor"
-          ? "Verify your identity"
-          : "Welcome back, admin"
-      }
+      title={step === "two-factor" ? "Two-factor code" : "Sign in"}
       description={
         step === "two-factor"
           ? twoFactorMethod === "otp"
-            ? "Enter the 6-digit code sent to your administrator email."
+            ? "Enter the 6-digit code sent to your email."
             : "Enter the 6-digit code from your authenticator app."
-          : "Sign in with an approved administrator account to manage Relay Server."
+          : "Use your administrator account."
       }
       footer={
         step === "two-factor" ? (
@@ -209,68 +197,63 @@ export function LoginForm({
             }}
             className="font-medium text-foreground underline underline-offset-4 transition-colors hover:text-primary"
           >
-            Back to email &amp; password
+            Back to sign in
           </button>
         ) : (
           <span>
-            {isFirstRun ? "Setting up a fresh server? " : "Need an account? "}
+            {isFirstRun ? "First time here? " : "Need an account? "}
             <Link
               href="/register"
               className="font-semibold text-primary underline underline-offset-4 transition-colors hover:text-primary/80"
             >
-              {isFirstRun ? "Create first admin" : "Request access"}
+              {isFirstRun ? "Set up admin" : "Request access"}
             </Link>
           </span>
         )
       }
     >
-      <div className="flex flex-col gap-5">
+      <div className="flex flex-col gap-4">
         {dbUnavailable ? (
-          <Alert variant="destructive" className="border-destructive/30 bg-destructive/10">
-            <ShieldWarningIcon weight="bold" />
-            <AlertTitle>Database unreachable</AlertTitle>
-            <AlertDescription>
-              Check that PostgreSQL is healthy before attempting to sign in.
-            </AlertDescription>
-          </Alert>
+          <p
+            role="alert"
+            className="flex items-start gap-2 rounded-2xl border border-destructive/30 bg-destructive/10 px-3.5 py-2.5 text-xs text-destructive"
+          >
+            <WarningCircleIcon weight="fill" className="mt-0.5 size-4 shrink-0" />
+            <span>Database is offline. Try again in a moment.</span>
+          </p>
         ) : null}
 
         {isFirstRun && !showAdminRegisteredBanner ? (
-          <Alert className="border-primary/30 bg-primary/10 text-foreground">
-            <CheckCircleIcon weight="fill" className="text-primary" />
-            <AlertTitle className="text-foreground">
-              First-time setup required
-            </AlertTitle>
-            <AlertDescription className="text-zinc-300">
-              No administrator exists yet.{" "}
-              <Link href="/register" className="font-semibold text-primary">
-                Complete initial admin setup
-              </Link>{" "}
-              to claim this server.
-            </AlertDescription>
-          </Alert>
+          <p className="flex items-start gap-2 text-xs leading-relaxed text-zinc-300">
+            <CheckCircleIcon
+              weight="fill"
+              className="mt-0.5 size-4 shrink-0 text-primary"
+            />
+            <span>
+              No admin exists yet.{" "}
+              <Link
+                href="/register"
+                className="font-semibold text-primary underline underline-offset-4"
+              >
+                Create the first account
+              </Link>
+              .
+            </span>
+          </p>
         ) : null}
 
         {showAdminRegisteredBanner ? (
-          <Alert className="border-primary/30 bg-primary/10 text-foreground">
-            <CheckCircleIcon weight="fill" className="text-primary" />
-            <AlertTitle className="text-foreground">
-              Administrator account created
-            </AlertTitle>
-            <AlertDescription className="text-zinc-300">
-              Sign in with your new admin credentials to open the dashboard.
-            </AlertDescription>
-          </Alert>
+          <p className="flex items-center gap-2 text-xs text-primary">
+            <CheckCircleIcon weight="fill" className="size-4 shrink-0" />
+            Admin account created. Sign in below.
+          </p>
         ) : null}
 
         {showResetSuccessBanner ? (
-          <Alert className="border-primary/30 bg-primary/10 text-foreground">
-            <CheckCircleIcon weight="fill" className="text-primary" />
-            <AlertTitle className="text-foreground">Password updated</AlertTitle>
-            <AlertDescription className="text-zinc-300">
-              Previous sessions were revoked. Sign in with your new password.
-            </AlertDescription>
-          </Alert>
+          <p className="flex items-center gap-2 text-xs text-primary">
+            <CheckCircleIcon weight="fill" className="size-4 shrink-0" />
+            Password updated. Sign in below.
+          </p>
         ) : null}
 
         <AnimatePresence mode="wait">
@@ -280,14 +263,14 @@ export function LoginForm({
               initial={{ opacity: 0, y: -6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.18 }}
+              transition={{ duration: 0.16 }}
             >
               <Alert
                 variant="destructive"
-                className="border-destructive/35 bg-destructive/12"
+                className="border-destructive/30 bg-destructive/10 py-2.5"
               >
                 <WarningCircleIcon weight="fill" />
-                <AlertTitle>Sign-in blocked</AlertTitle>
+                <AlertTitle className="sr-only">Error</AlertTitle>
                 <AlertDescription>{formError}</AlertDescription>
               </Alert>
             </motion.div>
@@ -298,14 +281,15 @@ export function LoginForm({
           {step === "credentials" ? (
             <motion.div
               key="credentials-step"
-              initial={{ opacity: 0, y: 10 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               className="flex flex-col gap-5"
             >
               <form
                 onSubmit={loginForm.handleSubmit(onSubmitCredentials)}
+                autoComplete="off"
                 noValidate
                 className="flex flex-col gap-5"
               >
@@ -315,15 +299,14 @@ export function LoginForm({
                     <Input
                       id="login-email"
                       type="email"
-                      autoComplete="email"
-                      placeholder="admin@example.com"
+                      autoComplete="off"
+                      spellCheck={false}
+                      placeholder="name@example.com"
                       aria-invalid={Boolean(loginForm.formState.errors.email)}
-                      className="h-11 rounded-2xl border-white/10 bg-black/45 px-4 text-foreground placeholder:text-zinc-500"
+                      className={inputClass}
                       {...loginForm.register("email")}
                     />
-                    <FieldError
-                      errors={[loginForm.formState.errors.email]}
-                    />
+                    <FieldError errors={[loginForm.formState.errors.email]} />
                   </Field>
 
                   <Field
@@ -335,19 +318,19 @@ export function LoginForm({
                         href="/forgot-password"
                         className="text-xs font-medium text-muted-foreground transition-colors hover:text-primary"
                       >
-                        Forgot password?
+                        Forgot?
                       </Link>
                     </div>
                     <div className="relative">
                       <Input
                         id="login-password"
                         type={showPassword ? "text" : "password"}
-                        autoComplete="current-password"
-                        placeholder="Enter your password"
+                        autoComplete="off"
+                        placeholder="Enter password"
                         aria-invalid={Boolean(
                           loginForm.formState.errors.password
                         )}
-                        className="h-11 rounded-2xl border-white/10 bg-black/45 ps-4 pe-11 text-foreground placeholder:text-zinc-500"
+                        className={`${inputClass} pe-11`}
                         {...loginForm.register("password")}
                       />
                       <button
@@ -374,7 +357,10 @@ export function LoginForm({
                     control={loginForm.control}
                     name="rememberMe"
                     render={({ field }) => (
-                      <Field orientation="horizontal" className="items-center gap-2.5">
+                      <Field
+                        orientation="horizontal"
+                        className="items-center gap-2.5"
+                      >
                         <Checkbox
                           id="login-remember"
                           isSelected={field.value}
@@ -384,7 +370,7 @@ export function LoginForm({
                           htmlFor="login-remember"
                           className="cursor-pointer text-xs font-normal text-muted-foreground"
                         >
-                          Keep this browser signed in
+                          Keep me signed in
                         </FieldLabel>
                       </Field>
                     )}
@@ -414,8 +400,8 @@ export function LoginForm({
               {googleOAuthEnabled ? (
                 <>
                   <FieldSeparator>
-                    <span className="bg-[#0b0b0e] px-2 text-xs text-muted-foreground">
-                      or continue with
+                    <span className="bg-[#0a0a0c] px-2 text-xs text-muted-foreground">
+                      or
                     </span>
                   </FieldSeparator>
 
@@ -425,9 +411,8 @@ export function LoginForm({
                       disabled={loginForm.formState.isSubmitting}
                       onError={setFormError}
                     />
-                    <p className="text-center text-[11px] text-muted-foreground">
-                      Only pre-approved administrator accounts can sign in via
-                      OAuth.
+                    <p className="text-center text-xs text-muted-foreground">
+                      Approved accounts only.
                     </p>
                   </div>
                 </>
@@ -436,11 +421,12 @@ export function LoginForm({
           ) : (
             <motion.form
               key="two-factor-step"
-              initial={{ opacity: 0, y: 10 }}
+              initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
               onSubmit={twoFactorForm.handleSubmit(onSubmitTwoFactor)}
+              autoComplete="off"
               noValidate
               className="flex flex-col gap-5"
             >
@@ -450,7 +436,7 @@ export function LoginForm({
                   className="items-center"
                 >
                   <FieldLabel htmlFor="two-factor-code">
-                    6-digit security code
+                    Security code
                   </FieldLabel>
                   <Controller
                     control={twoFactorForm.control}
@@ -459,6 +445,7 @@ export function LoginForm({
                       <InputOTP
                         id="two-factor-code"
                         maxLength={6}
+                        autoComplete="off"
                         value={field.value}
                         onChange={field.onChange}
                         containerClassName="justify-center"
@@ -468,18 +455,18 @@ export function LoginForm({
                             <InputOTPSlot
                               key={idx}
                               index={idx}
-                              className="size-11 border-white/14 bg-black/50 text-base font-bold text-foreground"
+                              className="size-11 border-white/14 bg-[#0a0a0c] text-base font-bold text-foreground"
                             />
                           ))}
                         </InputOTPGroup>
                       </InputOTP>
                     )}
                   />
-                  <FieldDescription className="text-center text-xs">
-                    {otpSent
-                      ? "Check your inbox — codes expire in 5 minutes."
-                      : "Switch to email OTP if you cannot access your authenticator app."}
-                  </FieldDescription>
+                  {otpSent ? (
+                    <FieldDescription className="text-center text-xs">
+                      Code sent. Expires in 5 minutes.
+                    </FieldDescription>
+                  ) : null}
                   <FieldError errors={[twoFactorForm.formState.errors.code]} />
                 </Field>
               </FieldGroup>
@@ -497,13 +484,13 @@ export function LoginForm({
                   </>
                 ) : (
                   <>
-                    Verify code
+                    Verify
                     <ArrowRightIcon weight="bold" />
                   </>
                 )}
               </Button>
 
-              <div className="flex flex-wrap items-center justify-center gap-3 text-xs">
+              <div className="flex flex-wrap items-center justify-center gap-4 text-xs">
                 <button
                   type="button"
                   disabled={sendingOtp}
@@ -517,7 +504,7 @@ export function LoginForm({
                   ) : (
                     <PaperPlaneTiltIcon weight="bold" className="size-3.5" />
                   )}
-                  {otpSent ? "Resend email code" : "Email me a code instead"}
+                  {otpSent ? "Resend code" : "Email code instead"}
                 </button>
                 {twoFactorMethod === "otp" ? (
                   <button

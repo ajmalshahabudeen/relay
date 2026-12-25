@@ -28,12 +28,11 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   title: {
-    default: "Relay Server — Admin Console",
-    template: "%s · Relay Server",
+    default: "Relay",
+    template: "%s · Relay",
   },
-  description:
-    "Self-hosted Relay server API, authentication, and administrator console.",
-  applicationName: "Relay Server",
+  description: "Relay server.",
+  applicationName: "Relay",
   robots: {
     index: false,
     follow: false,
