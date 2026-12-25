@@ -104,6 +104,7 @@ type RelayContextValue = {
     username: string;
     fullName: string;
     age: number;
+    email?: string;
     password: string;
   }) => Promise<{ ok: true } | { ok: false; error: string }>;
   login: (input: {
@@ -950,18 +951,23 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       username: string;
       fullName: string;
       age: number;
+      email?: string;
       password: string;
     }): Promise<{ ok: true } | { ok: false; error: string }> => {
       const url = serverUrlRef.current;
       if (!url) return { ok: false, error: 'Connect to a Relay server first.' };
       const normalizedUsername = input.username.trim().toLowerCase();
-      const syntheticEmail = `${normalizedUsername}@username.relay.local`;
+      const cleanedEmail = input.email?.trim().toLowerCase();
+      const accountEmail =
+        cleanedEmail && cleanedEmail.includes('@')
+          ? cleanedEmail
+          : `${normalizedUsername}@username.relay.local`;
 
       const res = await relayFetch<Record<string, unknown>>(url, '/api/auth/sign-up/email', {
         method: 'POST',
         body: {
           name: input.fullName.trim(),
-          email: syntheticEmail,
+          email: accountEmail,
           username: normalizedUsername,
           displayUsername: input.username.trim(),
           age: input.age,

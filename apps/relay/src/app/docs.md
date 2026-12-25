@@ -6,8 +6,8 @@ Expo Router routes for the Relay private messenger.
 
 - `_layout.tsx` — Root stack layout wrapping `GestureHandlerRootView`, `SafeAreaProvider`, `RelayThemeProvider`, `BlurTargetProvider`, `RelayProvider`, global blurred `InAppBannerOverlay`, `IncomingCallOverlay`, and `AnimatedSplashOverlay`. Updated on 2026-12-25.
 - `index.tsx` — Hydrating auth/server gate redirecting to `/welcome` (when server or session missing) or `/(tabs)`. Updated on 2026-12-25.
-- `welcome.tsx` — First-time animated welcome experience featuring pulsing radar auto-scanner on port `38490`, manual server IP entry fallback, welcome choice, full-screen one-input-field-per-step registration (`username`, `full name`, `age`, `password`, `confirm password`) and login (`username`, `password`) flows with Reanimated transitions, haptics, and `?mode=server` rescan support. Created on 2026-12-25.
-- `(tabs)/_layout.tsx` — Floating blurred glass pill bottom tab bar (`Chats`, `Status`, `Calls`, `Settings`) with unread counter badge. Created on 2026-12-25.
+- `welcome.tsx` — First-time animated welcome experience featuring pulsing radar auto-scanner on port `38490`, manual server IP fallback, welcome choice (`UserPlus` icon), `BlurTargetView`-backed real blurred surfaces, and full-screen single-field registration (`username`, `full name`, `age`, optional recovery `email` with Skip, `password`, `confirm password`) and login (`username`, `password`) flows. Updated on 2026-12-25.
+- `(tabs)/_layout.tsx` — Floating blurred glass pill bottom tab bar with Reanimated sliding active indicator pill, spring bounce/lift icons, animated unread badge, and per-tab live `BlurTargetView` tracking. Updated on 2026-12-25.
 - `(tabs)/chats.tsx` — Chats list with live WS typing indicators, unread/pinned/archived/groups filters, search, drafts, ticks, long-press blurred action menu, pull-to-refresh, and compose FAB. Created on 2026-12-25.
 - `(tabs)/status.tsx` — 24h Status Updates composer (colors, audience selector) and fullscreen viewer. Created on 2026-12-25.
 - `(tabs)/calls.tsx` — Call history (All/Missed) and quick voice/video call starters. Created on 2026-12-25.

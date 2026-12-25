@@ -17,7 +17,6 @@ import {
 import { useMemo, useState } from 'react';
 import {
   FlatList,
-  Modal,
   Platform,
   Pressable,
   RefreshControl,
@@ -31,10 +30,11 @@ import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RelayAvatar } from '@/components/avatar';
+import { BlurredOverlay } from '@/components/blurred-overlay';
 import { GlassSurface } from '@/components/glass-surface';
 import { MessageTicks } from '@/components/message-ticks';
 import { RelayLogoBadge } from '@/components/relay-logo';
-import { SignalPill } from '@/components/signal-pill';
+import { SignalDiagnosticsOverlay, SignalPill } from '@/components/signal-pill';
 import { BottomTabInset, Brand, Radii } from '@/constants/theme';
 import {
   formatConversationTime,
@@ -43,7 +43,7 @@ import {
   getConversationPeer,
   getMessagePreview,
 } from '@/lib/format';
-import { useBlurTargetRef } from '@/providers/blur-target-provider';
+import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
 import type { Conversation } from '@/types/relay';
@@ -69,13 +69,14 @@ export default function ChatsScreen() {
     createConversation,
   } = useRelay();
   const { palette, isDark } = useRelayTheme();
-  const blurTargetRef = useBlurTargetRef();
+  const blurTargetRef = useRegisterTabBlurTarget('chats');
   const insets = useSafeAreaInsets();
 
   const [filter, setFilter] = useState<FilterTab>('all');
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [menuConv, setMenuConv] = useState<Conversation | null>(null);
+  const [signalOpen, setSignalOpen] = useState(false);
 
   const onlineSet = useMemo(() => new Set(onlineUserIds), [onlineUserIds]);
 
@@ -362,7 +363,7 @@ export default function ChatsScreen() {
             <Text style={[styles.headerTitle, { color: palette.text }]}>Relay</Text>
           </View>
           <View style={styles.headerRight}>
-            <SignalPill />
+            <SignalPill blurTarget={blurTargetRef} onPress={() => setSignalOpen(true)} />
             <Pressable
               accessibilityLabel="Global search"
               onPress={() => router.push('/search')}
@@ -391,92 +392,96 @@ export default function ChatsScreen() {
         <MessageSquarePlus size={22} color={Brand.limeInk} strokeWidth={2.5} />
       </Pressable>
 
-      {/* Long-press blurred action menu */}
-      <Modal
+      {/* In-window blurred action menu */}
+      <BlurredOverlay
         visible={Boolean(menuConv)}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setMenuConv(null)}>
-        <Pressable
-          style={[styles.modalBackdrop, { backgroundColor: palette.overlayScrim }]}
-          onPress={() => setMenuConv(null)}>
-          {menuConv ? (
-            <Pressable onPress={(e) => e.stopPropagation()} style={styles.modalCardWrap}>
-              <GlassSurface variant="deep" borderRadius={26} contentStyle={styles.modalCard}>
-                <View style={styles.modalHead}>
-                  <Text numberOfLines={1} style={[styles.modalTitle, { color: palette.text }]}>
-                    {getConversationDisplayTitle(menuConv, user?.id)}
-                  </Text>
-                  <Text style={[styles.modalSub, { color: palette.textMuted }]}>
-                    Disappearing: {formatDisappearingLabel(menuConv.disappearingSeconds)}
-                  </Text>
-                </View>
+        onClose={() => setMenuConv(null)}
+        blurTarget={blurTargetRef}
+        maxWidth={340}>
+        {menuConv ? (
+          <GlassSurface
+            variant="deep"
+            borderRadius={26}
+            blurTarget={blurTargetRef}
+            contentStyle={styles.modalCard}>
+            <View style={styles.modalHead}>
+              <Text numberOfLines={1} style={[styles.modalTitle, { color: palette.text }]}>
+                {getConversationDisplayTitle(menuConv, user?.id)}
+              </Text>
+              <Text style={[styles.modalSub, { color: palette.textMuted }]}>
+                Disappearing: {formatDisappearingLabel(menuConv.disappearingSeconds)}
+              </Text>
+            </View>
 
-                {[
+            {[
+              {
+                label: menuConv.pinned ? 'Unpin chat' : 'Pin chat',
+                Icon: Pin,
+                onPress: () =>
+                  void updateConversation(menuConv.id, { pinned: !menuConv.pinned }),
+              },
+              {
+                label:
+                  menuConv.mutedUntil && new Date(menuConv.mutedUntil) > new Date()
+                    ? 'Unmute notifications'
+                    : 'Mute for 8 hours',
+                Icon:
+                  menuConv.mutedUntil && new Date(menuConv.mutedUntil) > new Date()
+                    ? Volume2
+                    : BellOff,
+                onPress: () => {
+                  const currentlyMuted = Boolean(
+                    menuConv.mutedUntil && new Date(menuConv.mutedUntil) > new Date()
+                  );
+                  void updateConversation(menuConv.id, {
+                    mutedUntil: currentlyMuted
+                      ? null
+                      : new Date(Date.now() + 8 * 3600 * 1000).toISOString(),
+                  });
+                },
+              },
+              {
+                label: menuConv.archived ? 'Unarchive chat' : 'Archive chat',
+                Icon: Archive,
+                onPress: () =>
+                  void updateConversation(menuConv.id, { archived: !menuConv.archived }),
+              },
+              {
+                label: 'Mark as read',
+                Icon: CheckCheck,
+                onPress: () => router.push({ pathname: '/chat/[id]', params: { id: menuConv.id } }),
+              },
+              {
+                label: 'Chat info & settings',
+                Icon: Info,
+                onPress: () => router.push({ pathname: '/chat/info/[id]', params: { id: menuConv.id } }),
+              },
+            ].map(({ label, Icon, onPress }) => (
+              <Pressable
+                key={label}
+                onPress={() => {
+                  setMenuConv(null);
+                  onPress();
+                }}
+                style={({ pressed }) => [
+                  styles.menuRow,
                   {
-                    label: menuConv.pinned ? 'Unpin chat' : 'Pin chat',
-                    Icon: Pin,
-                    onPress: () =>
-                      void updateConversation(menuConv.id, { pinned: !menuConv.pinned }),
+                    backgroundColor: pressed ? palette.backgroundElement : 'transparent',
                   },
-                  {
-                    label:
-                      menuConv.mutedUntil && new Date(menuConv.mutedUntil) > new Date()
-                        ? 'Unmute notifications'
-                        : 'Mute for 8 hours',
-                    Icon:
-                      menuConv.mutedUntil && new Date(menuConv.mutedUntil) > new Date()
-                        ? Volume2
-                        : BellOff,
-                    onPress: () => {
-                      const currentlyMuted = Boolean(
-                        menuConv.mutedUntil && new Date(menuConv.mutedUntil) > new Date()
-                      );
-                      void updateConversation(menuConv.id, {
-                        mutedUntil: currentlyMuted
-                          ? null
-                          : new Date(Date.now() + 8 * 3600 * 1000).toISOString(),
-                      });
-                    },
-                  },
-                  {
-                    label: menuConv.archived ? 'Unarchive chat' : 'Archive chat',
-                    Icon: Archive,
-                    onPress: () =>
-                      void updateConversation(menuConv.id, { archived: !menuConv.archived }),
-                  },
-                  {
-                    label: 'Mark as read',
-                    Icon: CheckCheck,
-                    onPress: () => router.push({ pathname: '/chat/[id]', params: { id: menuConv.id } }),
-                  },
-                  {
-                    label: 'Chat info & settings',
-                    Icon: Info,
-                    onPress: () => router.push({ pathname: '/chat/info/[id]', params: { id: menuConv.id } }),
-                  },
-                ].map(({ label, Icon, onPress }) => (
-                  <Pressable
-                    key={label}
-                    onPress={() => {
-                      setMenuConv(null);
-                      onPress();
-                    }}
-                    style={({ pressed }) => [
-                      styles.menuRow,
-                      {
-                        backgroundColor: pressed ? palette.backgroundElement : 'transparent',
-                      },
-                    ]}>
-                    <Icon size={18} color={palette.text} />
-                    <Text style={[styles.menuLabel, { color: palette.text }]}>{label}</Text>
-                  </Pressable>
-                ))}
-              </GlassSurface>
-            </Pressable>
-          ) : null}
-        </Pressable>
-      </Modal>
+                ]}>
+                <Icon size={18} color={palette.text} />
+                <Text style={[styles.menuLabel, { color: palette.text }]}>{label}</Text>
+              </Pressable>
+            ))}
+          </GlassSurface>
+        ) : null}
+      </BlurredOverlay>
+
+      <SignalDiagnosticsOverlay
+        visible={signalOpen}
+        onClose={() => setSignalOpen(false)}
+        blurTarget={blurTargetRef}
+      />
     </View>
   );
 }

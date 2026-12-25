@@ -1,3 +1,4 @@
+import { BlurTargetView } from 'expo-blur';
 import { router } from 'expo-router';
 import {
   Camera,
@@ -9,7 +10,8 @@ import {
   VideoOff,
   Volume2,
 } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import type { ComponentRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -22,6 +24,7 @@ import { useRelay } from '@/providers/relay-provider';
 export default function CallScreen() {
   const { activeCall, sendCallSignal, clearActiveCall, logCall } = useRelay();
   const insets = useSafeAreaInsets();
+  const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
 
   const [muted, setMuted] = useState(false);
   const [speaker, setSpeaker] = useState(false);
@@ -80,7 +83,8 @@ export default function CallScreen() {
           paddingBottom: Math.max(insets.bottom + 28, 40),
         },
       ]}>
-      <View style={styles.center}>
+      <BlurTargetView ref={blurTargetRef} style={styles.center}>
+        <View style={styles.glowOrb} />
         <RelayAvatar name={activeCall.peerName} seed={activeCall.peerUserId} size={112} online />
         <Text style={styles.name}>{activeCall.peerName}</Text>
         <Text style={styles.status}>
@@ -95,9 +99,13 @@ export default function CallScreen() {
         <Text style={styles.note}>
           Connected to your server. Live voice and video audio will be enabled in the full app build.
         </Text>
-      </View>
+      </BlurTargetView>
 
-      <GlassSurface variant="deep" borderRadius={32} contentStyle={styles.dock}>
+      <GlassSurface
+        variant="deep"
+        borderRadius={32}
+        blurTarget={blurTargetRef}
+        contentStyle={styles.dock}>
         {activeCall.direction === 'incoming' && activeCall.state === 'ringing' ? (
           <>
             <Pressable
@@ -167,6 +175,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 14,
+  },
+  glowOrb: {
+    position: 'absolute',
+    width: 260,
+    height: 260,
+    borderRadius: 999,
+    backgroundColor: 'rgba(165, 251, 42, 0.14)',
   },
   name: {
     color: '#F7F7F5',

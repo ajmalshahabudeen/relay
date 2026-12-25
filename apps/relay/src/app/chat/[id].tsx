@@ -39,7 +39,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } 
 import {
   FlatList,
   KeyboardAvoidingView,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -51,6 +50,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RelayAvatar } from '@/components/avatar';
+import { BlurredOverlay } from '@/components/blurred-overlay';
 import { GlassSurface } from '@/components/glass-surface';
 import { MessageTicks } from '@/components/message-ticks';
 import { Brand, Fonts, Radii } from '@/constants/theme';
@@ -852,7 +852,11 @@ export default function ChatScreen() {
         <Pressable
           onPress={() => flatListRef.current?.scrollToEnd({ animated: true })}
           style={[styles.scrollDownWrap, { bottom: Math.max(insets.bottom + 92, 102) }]}>
-          <GlassSurface variant="deep" borderRadius={999} contentStyle={styles.scrollDownBtn}>
+          <GlassSurface
+            variant="deep"
+            borderRadius={999}
+            blurTarget={blurTargetRef}
+            contentStyle={styles.scrollDownBtn}>
             <ChevronDown size={20} color={palette.text} />
           </GlassSurface>
         </Pressable>
@@ -864,6 +868,7 @@ export default function ChatScreen() {
           <GlassSurface
             variant="deep"
             borderRadius={18}
+            blurTarget={blurTargetRef}
             style={{ marginBottom: 6 }}
             contentStyle={styles.replyStrip}>
             {editing ? (
@@ -889,6 +894,7 @@ export default function ChatScreen() {
           <GlassSurface
             variant="deep"
             borderRadius={22}
+            blurTarget={blurTargetRef}
             style={{ marginBottom: 6 }}
             contentStyle={styles.stickerTray}>
             {STICKERS.map((st) => (
@@ -966,192 +972,201 @@ export default function ChatScreen() {
         </GlassSurface>
       </View>
 
-      {/* Blurred Attachment Sheet */}
-      <Modal visible={attachOpen} transparent animationType="fade" onRequestClose={() => setAttachOpen(false)}>
-        <Pressable style={[styles.modalBackdrop, { backgroundColor: palette.overlayScrim }]} onPress={() => setAttachOpen(false)}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={styles.sheetWrap}>
-            <GlassSurface variant="deep" borderRadius={28} contentStyle={styles.sheet}>
-              <Text style={[styles.sheetTitle, { color: palette.text }]}>Share</Text>
-              <View style={styles.attachGrid}>
-                {[
-                  { label: 'Gallery', Icon: ImageIcon, onPress: () => void handlePickImage(false) },
-                  { label: 'Camera', Icon: Camera, onPress: () => void handlePickImage(true) },
-                  { label: 'Document', Icon: FileText, onPress: () => void handlePickDocument() },
-                  { label: 'Poll', Icon: BarChart3, onPress: () => { setAttachOpen(false); setPollOpen(true); } },
-                  { label: 'Contact', Icon: UserPlus, onPress: () => void handleSendContact() },
-                  {
-                    label: viewOnce ? 'View-once ON' : 'View-once',
-                    Icon: Eye,
-                    onPress: () => {
-                      setViewOnce((v) => !v);
-                      setAttachOpen(false);
-                    },
-                  },
-                ].map(({ label, Icon, onPress }) => (
-                  <Pressable
-                    key={label}
-                    onPress={onPress}
-                    style={[styles.attachTile, { backgroundColor: palette.backgroundElement }]}>
-                    <Icon size={22} color={palette.accentText} />
-                    <Text style={[styles.attachLabel, { color: palette.text }]}>{label}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </GlassSurface>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* Create Poll Modal */}
-      <Modal visible={pollOpen} transparent animationType="fade" onRequestClose={() => setPollOpen(false)}>
-        <Pressable style={[styles.modalBackdrop, { backgroundColor: palette.overlayScrim }]} onPress={() => setPollOpen(false)}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={styles.sheetWrap}>
-            <GlassSurface variant="deep" borderRadius={28} contentStyle={styles.sheet}>
-              <Text style={[styles.sheetTitle, { color: palette.text }]}>Create poll</Text>
-              <TextInput
-                value={pollQuestion}
-                onChangeText={setPollQuestion}
-                placeholder="Ask a question"
-                placeholderTextColor={palette.textMuted}
-                style={[styles.modalInput, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
-              />
-              <TextInput
-                value={pollOpt1}
-                onChangeText={setPollOpt1}
-                placeholder="Option 1"
-                placeholderTextColor={palette.textMuted}
-                style={[styles.modalInput, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
-              />
-              <TextInput
-                value={pollOpt2}
-                onChangeText={setPollOpt2}
-                placeholder="Option 2"
-                placeholderTextColor={palette.textMuted}
-                style={[styles.modalInput, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
-              />
-              <Pressable onPress={() => void handleSendPoll()} style={[styles.primaryBtn, { backgroundColor: Brand.lime }]}>
-                <Text style={[styles.primaryBtnText, { color: Brand.limeInk }]}>Send poll</Text>
+      {/* In-window blurred Attachment Sheet */}
+      <BlurredOverlay
+        visible={attachOpen}
+        onClose={() => setAttachOpen(false)}
+        blurTarget={blurTargetRef}>
+        <GlassSurface
+          variant="deep"
+          borderRadius={28}
+          blurTarget={blurTargetRef}
+          contentStyle={styles.sheet}>
+          <Text style={[styles.sheetTitle, { color: palette.text }]}>Share</Text>
+          <View style={styles.attachGrid}>
+            {[
+              { label: 'Gallery', Icon: ImageIcon, onPress: () => void handlePickImage(false) },
+              { label: 'Camera', Icon: Camera, onPress: () => void handlePickImage(true) },
+              { label: 'Document', Icon: FileText, onPress: () => void handlePickDocument() },
+              { label: 'Poll', Icon: BarChart3, onPress: () => { setAttachOpen(false); setPollOpen(true); } },
+              { label: 'Contact', Icon: UserPlus, onPress: () => void handleSendContact() },
+              {
+                label: viewOnce ? 'View-once ON' : 'View-once',
+                Icon: Eye,
+                onPress: () => {
+                  setViewOnce((v) => !v);
+                  setAttachOpen(false);
+                },
+              },
+            ].map(({ label, Icon, onPress }) => (
+              <Pressable
+                key={label}
+                onPress={onPress}
+                style={[styles.attachTile, { backgroundColor: palette.backgroundElement }]}>
+                <Icon size={22} color={palette.accentText} />
+                <Text style={[styles.attachLabel, { color: palette.text }]}>{label}</Text>
               </Pressable>
-            </GlassSurface>
+            ))}
+          </View>
+        </GlassSurface>
+      </BlurredOverlay>
+
+      {/* In-window blurred Create Poll Sheet */}
+      <BlurredOverlay
+        visible={pollOpen}
+        onClose={() => setPollOpen(false)}
+        blurTarget={blurTargetRef}>
+        <GlassSurface
+          variant="deep"
+          borderRadius={28}
+          blurTarget={blurTargetRef}
+          contentStyle={styles.sheet}>
+          <Text style={[styles.sheetTitle, { color: palette.text }]}>Create poll</Text>
+          <TextInput
+            value={pollQuestion}
+            onChangeText={setPollQuestion}
+            placeholder="Ask a question"
+            placeholderTextColor={palette.textMuted}
+            style={[styles.modalInput, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
+          />
+          <TextInput
+            value={pollOpt1}
+            onChangeText={setPollOpt1}
+            placeholder="Option 1"
+            placeholderTextColor={palette.textMuted}
+            style={[styles.modalInput, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
+          />
+          <TextInput
+            value={pollOpt2}
+            onChangeText={setPollOpt2}
+            placeholder="Option 2"
+            placeholderTextColor={palette.textMuted}
+            style={[styles.modalInput, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
+          />
+          <Pressable onPress={() => void handleSendPoll()} style={[styles.primaryBtn, { backgroundColor: Brand.lime }]}>
+            <Text style={[styles.primaryBtnText, { color: Brand.limeInk }]}>Send poll</Text>
           </Pressable>
-        </Pressable>
-      </Modal>
+        </GlassSurface>
+      </BlurredOverlay>
 
-      {/* Message Long-press Blurred Reaction & Action Menu */}
-      <Modal visible={Boolean(selectedMsg)} transparent animationType="fade" onRequestClose={() => setSelectedMsg(null)}>
-        <Pressable style={[styles.modalBackdrop, { backgroundColor: palette.overlayScrim }]} onPress={() => setSelectedMsg(null)}>
-          {selectedMsg ? (
-            <Pressable onPress={(e) => e.stopPropagation()} style={styles.sheetWrap}>
-              <GlassSurface variant="deep" borderRadius={28} contentStyle={styles.sheet}>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickRxnBar}>
-                  {QUICK_REACTIONS.map((emoji) => (
-                    <Pressable
-                      key={emoji}
-                      onPress={() => {
-                        const target = selectedMsg;
-                        setSelectedMsg(null);
-                        void toggleReaction(target.id, emoji).then(() => loadLocalAndRemote());
-                      }}
-                      style={[styles.quickRxnBtn, { backgroundColor: palette.backgroundElement }]}>
-                      <Text style={{ fontSize: 22 }}>{emoji}</Text>
-                    </Pressable>
-                  ))}
-                </ScrollView>
+      {/* In-window blurred Reaction & Action Menu */}
+      <BlurredOverlay
+        visible={Boolean(selectedMsg)}
+        onClose={() => setSelectedMsg(null)}
+        blurTarget={blurTargetRef}>
+        {selectedMsg ? (
+          <GlassSurface
+            variant="deep"
+            borderRadius={28}
+            blurTarget={blurTargetRef}
+            contentStyle={styles.sheet}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.quickRxnBar}>
+              {QUICK_REACTIONS.map((emoji) => (
+                <Pressable
+                  key={emoji}
+                  onPress={() => {
+                    const target = selectedMsg;
+                    setSelectedMsg(null);
+                    void toggleReaction(target.id, emoji).then(() => loadLocalAndRemote());
+                  }}
+                  style={[styles.quickRxnBtn, { backgroundColor: palette.backgroundElement }]}>
+                  <Text style={{ fontSize: 22 }}>{emoji}</Text>
+                </Pressable>
+              ))}
+            </ScrollView>
 
-                {[
-                  {
-                    label: 'Reply',
-                    Icon: Reply,
-                    show: !selectedMsg.deletedForEveryoneAt,
-                    onPress: () => setReplyTo(selectedMsg),
-                  },
-                  {
-                    label: 'Copy text',
-                    Icon: Copy,
-                    show: Boolean(selectedMsg.body) && !selectedMsg.deletedForEveryoneAt,
-                    onPress: () => void Clipboard.setStringAsync(selectedMsg.body),
-                  },
-                  {
-                    label: selectedMsg.starred ? 'Unstar message' : 'Star message',
-                    Icon: Star,
-                    show: !selectedMsg.deletedForEveryoneAt,
-                    onPress: () =>
-                      void relayDb
-                        .markMessageStarred(selectedMsg.id, !selectedMsg.starred)
-                        .then(() => loadLocalAndRemote()),
-                  },
-                  {
-                    label: selectedMsg.pinned ? 'Unpin message' : 'Pin message',
-                    Icon: Pin,
-                    show: !selectedMsg.deletedForEveryoneAt,
-                    onPress: () =>
-                      void editMessage(selectedMsg.id, { pinned: !selectedMsg.pinned }).then(() =>
-                        loadLocalAndRemote()
-                      ),
-                  },
-                  {
-                    label: 'Edit message',
-                    Icon: Pencil,
-                    show:
-                      selectedMsg.senderId === user?.id &&
-                      selectedMsg.kind === 'text' &&
-                      !selectedMsg.deletedForEveryoneAt,
-                    onPress: () => {
-                      setEditing(selectedMsg);
-                      setComposer(selectedMsg.body);
-                    },
-                  },
-                  {
-                    label: 'Retry send',
-                    Icon: RotateCcw,
-                    show: selectedMsg.status === 'failed',
-                    onPress: () =>
-                      void sendMessage({
-                        conversationId,
-                        kind: selectedMsg.kind,
-                        body: selectedMsg.body,
-                        existingId: selectedMsg.id,
-                      }).then(() => loadLocalAndRemote()),
-                  },
-                  {
-                    label: 'Delete for me',
-                    Icon: Trash2,
-                    show: true,
-                    danger: true,
-                    onPress: () =>
-                      void relayDb.markMessageDeletedForMe(selectedMsg.id).then(() => loadLocalAndRemote()),
-                  },
-                  {
-                    label: 'Delete for everyone',
-                    Icon: Trash2,
-                    show:
-                      !selectedMsg.deletedForEveryoneAt &&
-                      (selectedMsg.senderId === user?.id || conversation?.myRole === 'admin'),
-                    danger: true,
-                    onPress: () =>
-                      void deleteMessageForEveryone(selectedMsg.id).then(() => loadLocalAndRemote()),
-                  },
-                ]
-                  .filter((a) => a.show)
-                  .map(({ label, Icon, onPress, danger }) => (
-                    <Pressable
-                      key={label}
-                      onPress={() => {
-                        setSelectedMsg(null);
-                        onPress();
-                      }}
-                      style={styles.menuRow}>
-                      <Icon size={18} color={danger ? palette.danger : palette.text} />
-                      <Text style={[styles.menuText, { color: danger ? palette.danger : palette.text }]}>
-                        {label}
-                      </Text>
-                    </Pressable>
-                  ))}
-              </GlassSurface>
-            </Pressable>
-          ) : null}
-        </Pressable>
-      </Modal>
+            {[
+              {
+                label: 'Reply',
+                Icon: Reply,
+                show: !selectedMsg.deletedForEveryoneAt,
+                onPress: () => setReplyTo(selectedMsg),
+              },
+              {
+                label: 'Copy text',
+                Icon: Copy,
+                show: Boolean(selectedMsg.body) && !selectedMsg.deletedForEveryoneAt,
+                onPress: () => void Clipboard.setStringAsync(selectedMsg.body),
+              },
+              {
+                label: selectedMsg.starred ? 'Unstar message' : 'Star message',
+                Icon: Star,
+                show: !selectedMsg.deletedForEveryoneAt,
+                onPress: () =>
+                  void relayDb
+                    .markMessageStarred(selectedMsg.id, !selectedMsg.starred)
+                    .then(() => loadLocalAndRemote()),
+              },
+              {
+                label: selectedMsg.pinned ? 'Unpin message' : 'Pin message',
+                Icon: Pin,
+                show: !selectedMsg.deletedForEveryoneAt,
+                onPress: () =>
+                  void editMessage(selectedMsg.id, { pinned: !selectedMsg.pinned }).then(() =>
+                    loadLocalAndRemote()
+                  ),
+              },
+              {
+                label: 'Edit message',
+                Icon: Pencil,
+                show:
+                  selectedMsg.senderId === user?.id &&
+                  selectedMsg.kind === 'text' &&
+                  !selectedMsg.deletedForEveryoneAt,
+                onPress: () => {
+                  setEditing(selectedMsg);
+                  setComposer(selectedMsg.body);
+                },
+              },
+              {
+                label: 'Retry send',
+                Icon: RotateCcw,
+                show: selectedMsg.status === 'failed',
+                onPress: () =>
+                  void sendMessage({
+                    conversationId,
+                    kind: selectedMsg.kind,
+                    body: selectedMsg.body,
+                    existingId: selectedMsg.id,
+                  }).then(() => loadLocalAndRemote()),
+              },
+              {
+                label: 'Delete for me',
+                Icon: Trash2,
+                show: true,
+                danger: true,
+                onPress: () =>
+                  void relayDb.markMessageDeletedForMe(selectedMsg.id).then(() => loadLocalAndRemote()),
+              },
+              {
+                label: 'Delete for everyone',
+                Icon: Trash2,
+                show:
+                  !selectedMsg.deletedForEveryoneAt &&
+                  (selectedMsg.senderId === user?.id || conversation?.myRole === 'admin'),
+                danger: true,
+                onPress: () =>
+                  void deleteMessageForEveryone(selectedMsg.id).then(() => loadLocalAndRemote()),
+              },
+            ]
+              .filter((a) => a.show)
+              .map(({ label, Icon, onPress, danger }) => (
+                <Pressable
+                  key={label}
+                  onPress={() => {
+                    setSelectedMsg(null);
+                    onPress();
+                  }}
+                  style={styles.menuRow}>
+                  <Icon size={18} color={danger ? palette.danger : palette.text} />
+                  <Text style={[styles.menuText, { color: danger ? palette.danger : palette.text }]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              ))}
+          </GlassSurface>
+        ) : null}
+      </BlurredOverlay>
     </KeyboardAvoidingView>
   );
 }

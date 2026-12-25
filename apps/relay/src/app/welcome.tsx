@@ -1,3 +1,4 @@
+import { BlurTargetView } from 'expo-blur';
 import * as Haptics from 'expo-haptics';
 import { router, useLocalSearchParams } from 'expo-router';
 import {
@@ -8,11 +9,12 @@ import {
   Eye,
   EyeOff,
   Loader2,
+  Mail,
   Radar,
   RefreshCw,
   Server,
   ShieldCheck,
-  Sparkles,
+  UserPlus,
   WifiOff,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -64,6 +66,7 @@ type StepId =
   | 'register-username'
   | 'register-name'
   | 'register-age'
+  | 'register-email'
   | 'register-password'
   | 'register-confirm'
   | 'login-username'
@@ -74,9 +77,12 @@ const REGISTER_STEPS: StepId[] = [
   'register-username',
   'register-name',
   'register-age',
+  'register-email',
   'register-password',
   'register-confirm',
 ];
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const LOGIN_STEPS: StepId[] = ['login-username', 'login-password'];
 
@@ -164,6 +170,7 @@ export default function WelcomeScreen() {
   const [username, setUsername] = useState('');
   const [fullName, setFullName] = useState('');
   const [ageText, setAgeText] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPw, setShowPw] = useState(false);
@@ -172,6 +179,7 @@ export default function WelcomeScreen() {
   const [welcomeName, setWelcomeName] = useState('');
 
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
   const watermarkX = useSharedValue(0);
 
   const navigateStep = useCallback(
@@ -196,6 +204,7 @@ export default function WelcomeScreen() {
       step === 'register-username' ||
       step === 'register-name' ||
       step === 'register-age' ||
+      step === 'register-email' ||
       step === 'register-password' ||
       step === 'register-confirm' ||
       step === 'login-username' ||
@@ -324,8 +333,11 @@ export default function WelcomeScreen() {
       case 'register-age':
         navigateStep('register-name', 'back');
         return;
-      case 'register-password':
+      case 'register-email':
         navigateStep('register-age', 'back');
+        return;
+      case 'register-password':
+        navigateStep('register-email', 'back');
         return;
       case 'register-confirm':
         navigateStep('register-password', 'back');
@@ -364,6 +376,16 @@ export default function WelcomeScreen() {
         setFieldError('Enter a valid age between 13 and 120.');
         return;
       }
+      navigateStep('register-email');
+      return;
+    }
+    if (step === 'register-email') {
+      const cleanEmail = email.trim();
+      if (cleanEmail.length > 0 && !EMAIL_RE.test(cleanEmail)) {
+        setFieldError('Enter a valid email address or tap Skip.');
+        return;
+      }
+      setEmail(cleanEmail);
       navigateStep('register-password');
       return;
     }
@@ -386,6 +408,7 @@ export default function WelcomeScreen() {
         username: username.trim().toLowerCase(),
         fullName: fullName.trim(),
         age: Number(ageText.trim()),
+        email: email.trim() || undefined,
         password,
       });
       setSubmitting(false);
@@ -473,10 +496,12 @@ export default function WelcomeScreen() {
             borderColor: palette.border,
           },
         ]}>
-        {/* Subtle ambient RELAY watermark matching apps/web & apps/relay-server */}
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, watermarkStyle]}>
-          <RelayWatermark />
-        </Animated.View>
+        {/* Subtle ambient background wrapped in BlurTargetView for real Android 12+ blur */}
+        <BlurTargetView ref={blurTargetRef} style={StyleSheet.absoluteFill}>
+          <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, watermarkStyle]}>
+            <RelayWatermark />
+          </Animated.View>
+        </BlurTargetView>
 
         {/* Top header bar */}
         <View style={styles.topBar}>
@@ -490,6 +515,7 @@ export default function WelcomeScreen() {
                 <GlassSurface
                   variant="subtle"
                   borderRadius={Radii.pill}
+                  blurTarget={blurTargetRef}
                   contentStyle={styles.backBtn}>
                   <ArrowLeft size={18} color={palette.text} strokeWidth={2.3} />
                 </GlassSurface>
@@ -528,6 +554,7 @@ export default function WelcomeScreen() {
               <GlassSurface
                 variant="subtle"
                 borderRadius={Radii.pill}
+                blurTarget={blurTargetRef}
                 contentStyle={styles.serverPill}>
                 <View style={styles.liveDot} />
                 <Text
@@ -631,6 +658,7 @@ export default function WelcomeScreen() {
                         <GlassSurface
                           variant="regular"
                           borderRadius={22}
+                          blurTarget={blurTargetRef}
                           contentStyle={styles.serverCard}>
                           <View style={[styles.serverIcon, { backgroundColor: palette.accentSoft }]}>
                             <Server size={20} color={palette.accentText} strokeWidth={2.2} />
@@ -655,7 +683,11 @@ export default function WelcomeScreen() {
                 {/* Manual server address entry */}
                 {(showManual || (!scanning && discovered.length === 0)) ? (
                   <Animated.View entering={FadeInDown.duration(260)} style={styles.manualCardWrap}>
-                    <GlassSurface variant="regular" borderRadius={26} contentStyle={styles.manualCard}>
+                    <GlassSurface
+                      variant="regular"
+                      borderRadius={26}
+                      blurTarget={blurTargetRef}
+                      contentStyle={styles.manualCard}>
                       <View style={styles.manualHeader}>
                         <WifiOff size={16} color={palette.textSecondary} />
                         <Text style={[styles.manualLabel, { color: palette.text }]}>
@@ -795,6 +827,7 @@ export default function WelcomeScreen() {
                       setUsername('');
                       setFullName('');
                       setAgeText('');
+                      setEmail('');
                       setPassword('');
                       setConfirmPassword('');
                       navigateStep('register-username');
@@ -806,7 +839,7 @@ export default function WelcomeScreen() {
                         transform: [{ scale: pressed ? 0.985 : 1 }],
                       },
                     ]}>
-                    <Sparkles size={18} color={Brand.limeInk} strokeWidth={2.4} />
+                    <UserPlus size={18} color={Brand.limeInk} strokeWidth={2.4} />
                     <Text style={[styles.primaryCtaText, { color: Brand.limeInk }]}>
                       Create account
                     </Text>
@@ -822,6 +855,7 @@ export default function WelcomeScreen() {
                     <GlassSurface
                       variant="regular"
                       borderRadius={Radii.pill}
+                      blurTarget={blurTargetRef}
                       contentStyle={styles.secondaryCta}>
                       <Text style={[styles.secondaryCtaText, { color: palette.text }]}>
                         Sign in to existing account
@@ -942,6 +976,46 @@ export default function WelcomeScreen() {
                 {fieldError ? (
                   <Text style={[styles.errorText, { color: palette.danger }]}>{fieldError}</Text>
                 ) : null}
+              </Animated.View>
+            ) : null}
+
+            {step === 'register-email' ? (
+              <Animated.View key={step} entering={entering} exiting={exiting} style={styles.fieldStage}>
+                <Text style={[styles.stepTag, { color: palette.accentText }]}>Optional</Text>
+                <Text style={[styles.fieldTitle, { color: palette.text }]}>
+                  Add a recovery email
+                </Text>
+                <Text style={[styles.fieldSub, { color: palette.textSecondary }]}>
+                  Helps if you forget your password or want to sign in with email later. You can
+                  skip this for now.
+                </Text>
+                <View style={styles.singleInputWrap}>
+                  <Mail size={24} color={palette.accentText} strokeWidth={2.2} />
+                  <TextInput
+                    ref={inputRef}
+                    value={email}
+                    onChangeText={(t) => {
+                      setEmail(t.replace(/\s+/g, ''));
+                      setFieldError(null);
+                    }}
+                    placeholder="you@example.com"
+                    placeholderTextColor={palette.textMuted}
+                    keyboardType="email-address"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="next"
+                    onSubmitEditing={() => void handleContinueField()}
+                    style={[styles.hugeInput, { color: palette.text, flex: 1, fontSize: 22 }]}
+                  />
+                </View>
+                <View style={[styles.inputRule, { backgroundColor: fieldError ? palette.danger : Brand.lime }]} />
+                {fieldError ? (
+                  <Text style={[styles.errorText, { color: palette.danger }]}>{fieldError}</Text>
+                ) : (
+                  <Text style={[styles.helperText, { color: palette.textMuted }]}>
+                    Kept private on your server — never shown to other users
+                  </Text>
+                )}
               </Animated.View>
             ) : null}
 
@@ -1168,6 +1242,19 @@ export default function WelcomeScreen() {
           {/* Bottom floating action bar for single-field steps */}
           {progress ? (
             <View style={styles.bottomBar}>
+              {step === 'register-email' ? (
+                <Pressable
+                  onPress={() => {
+                    setEmail('');
+                    setFieldError(null);
+                    navigateStep('register-password');
+                  }}
+                  style={styles.skipBtn}>
+                  <Text style={[styles.skipText, { color: palette.textSecondary }]}>
+                    Skip for now
+                  </Text>
+                </Pressable>
+              ) : null}
               <Pressable
                 onPress={() => void handleContinueField()}
                 disabled={submitting}
@@ -1187,7 +1274,9 @@ export default function WelcomeScreen() {
                         ? 'Create account'
                         : step === 'login-password'
                           ? 'Sign in'
-                          : 'Continue'}
+                          : step === 'register-email' && !email.trim()
+                            ? 'Continue without email'
+                            : 'Continue'}
                     </Text>
                     <ArrowRight size={18} color={Brand.limeInk} strokeWidth={2.6} />
                   </>
@@ -1573,6 +1662,16 @@ const styles = StyleSheet.create({
     maxWidth: 540,
     width: '100%',
     alignSelf: 'center',
+    gap: 10,
+  },
+  skipBtn: {
+    alignSelf: 'center',
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+  },
+  skipText: {
+    fontSize: 13,
+    fontWeight: '700',
   },
   doneCircle: {
     width: 88,

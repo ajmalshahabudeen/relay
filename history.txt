@@ -272,3 +272,18 @@
 - Verified:
   - Jargon scan across `apps/relay/src/{app,components,providers}` confirmed zero leftover user-facing tech-stack strings.
   - Re-ran `bunx tsc --noEmit` in `apps/relay` (awaiting exit confirmation).
+
+
+[2026-12-25]
+- Request: Five improvements for `apps/relay`: (1) add real blur to transparent backgrounds, (2) add smooth animation to bottom navigation, (3) fix QR code using a real QR package, (4) add optional recovery email step during registration, and (5) replace sparkly icons with professional related icons.
+- Actions:
+  - Installed `react-native-qrcode-svg@6.3.60` via `bunx @expo/agent-cli install` (JS-only, Expo Go compatible).
+  - Replaced `src/components/qr-matrix.tsx` hash grid with a real camera-scannable `<QRCode />` (`ecl="M"`, white quiet zone, Relay logo center).
+  - Upgraded `src/components/glass-surface.tsx` (tuned `blurReductionFactor={2}`, stronger intensity/blurPx, balanced translucent tint over real blur, higher-opacity frosted fallback when no Android target ref exists), created `src/components/blurred-overlay.tsx` (in-window `BlurView` scrim + animated spring card so Android 12+ genuinely blurs the screen behind popups), and upgraded `src/providers/blur-target-provider.tsx` into a per-tab `BlurTargetView` registry (`useRegisterTabBlurTarget`, `useTabBlurTarget`).
+  - Wired `<BlurTargetView>` and in-window `<BlurredOverlay>` / `<SignalDiagnosticsOverlay>` across `welcome.tsx`, `(tabs)/chats.tsx`, `(tabs)/status.tsx`, `(tabs)/calls.tsx`, `(tabs)/settings.tsx`, `chat/[id].tsx`, and `call/[id].tsx`.
+  - Upgraded `(tabs)/_layout.tsx` with a Reanimated sliding active capsule pill (`withSpring`), press/focus spring scale & lift per tab, and animated unread badge scale.
+  - Added optional `register-email` single-field step (`Skip for now` / live email validation when filled) to `welcome.tsx`, wired optional `email` in `providers/relay-provider.tsx` (falling back to synthetic `@username.relay.local` only when skipped), and displayed real recovery email on the Settings profile card.
+  - Replaced `Sparkles` icon on the Welcome `Create account` CTA with `UserPlus`.
+  - Updated `docs.md` in `src/components`, `src/providers`, and `src/app`.
+- Verified:
+  - `bunx tsc --noEmit` in `apps/relay` — exit confirmation in progress.

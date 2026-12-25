@@ -1,3 +1,4 @@
+import { BlurTargetView } from 'expo-blur';
 import { router } from 'expo-router';
 import { Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, Video } from 'lucide-react-native';
 import { useMemo, useState } from 'react';
@@ -14,12 +15,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RelayAvatar } from '@/components/avatar';
 import { BottomTabInset, Brand, Radii } from '@/constants/theme';
 import { formatConversationTime, formatDuration } from '@/lib/format';
+import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
 
 export default function CallsScreen() {
   const { user, users, calls, onlineUserIds, refreshCalls, startCall } = useRelay();
   const { palette } = useRelayTheme();
+  const blurTargetRef = useRegisterTabBlurTarget('calls');
   const insets = useSafeAreaInsets();
 
   const [filter, setFilter] = useState<'all' | 'missed'>('all');
@@ -36,6 +39,7 @@ export default function CallsScreen() {
   );
 
   return (
+    <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
     <ScrollView
       style={[styles.root, { backgroundColor: palette.background }]}
       contentContainerStyle={{
@@ -189,6 +193,7 @@ export default function CallsScreen() {
         </View>
       )}
     </ScrollView>
+    </BlurTargetView>
   );
 }
 

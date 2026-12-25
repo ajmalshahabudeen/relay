@@ -1,3 +1,4 @@
+import { BlurTargetView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
@@ -22,7 +23,6 @@ import {
 import { useEffect, useState } from 'react';
 import {
   Alert,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -35,11 +35,13 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RelayAvatar } from '@/components/avatar';
+import { BlurredOverlay } from '@/components/blurred-overlay';
 import { GlassSurface } from '@/components/glass-surface';
 import { InviteMatrix } from '@/components/qr-matrix';
-import { SignalPill } from '@/components/signal-pill';
+import { SignalDiagnosticsOverlay, SignalPill } from '@/components/signal-pill';
 import { BottomTabInset, Brand, Fonts, Radii } from '@/constants/theme';
 import { relayDb } from '@/db/database';
+import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
 import type { PrivacyLastSeen, ThemeMode } from '@/types/relay';
@@ -59,9 +61,11 @@ export default function SettingsScreen() {
     logout,
   } = useRelay();
   const { mode, resolved, palette, setMode } = useRelayTheme();
+  const blurTargetRef = useRegisterTabBlurTarget('settings');
   const insets = useSafeAreaInsets();
 
   const [profileOpen, setProfileOpen] = useState(false);
+  const [signalOpen, setSignalOpen] = useState(false);
   const [editName, setEditName] = useState(user?.name ?? '');
   const [editAge, setEditAge] = useState(user?.age ? String(user.age) : '');
   const [editBio, setEditBio] = useState(user?.bio ?? '');
@@ -106,8 +110,15 @@ export default function SettingsScreen() {
     router.replace('/welcome');
   };
 
+  const hasRealEmail = Boolean(
+    user?.email &&
+      !user.email.toLowerCase().endsWith('@username.relay.local') &&
+      !user.email.toLowerCase().endsWith('@no-email.local')
+  );
+
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
       <ScrollView
         contentContainerStyle={{
           paddingTop: Math.max(insets.top + 14, 24),
@@ -117,7 +128,7 @@ export default function SettingsScreen() {
         }}>
         <View style={styles.headerRow}>
           <Text style={[styles.title, { color: palette.text }]}>Settings</Text>
-          <SignalPill />
+          <SignalPill blurTarget={blurTargetRef} onPress={() => setSignalOpen(true)} />
         </View>
 
         {/* Profile Card */}
@@ -138,6 +149,11 @@ export default function SettingsScreen() {
               @{user?.username || user?.displayUsername || 'member'}
               {user?.age ? ` · Age ${user.age}` : ''}
             </Text>
+            {hasRealEmail ? (
+              <Text numberOfLines={1} style={[styles.cardSub, { color: palette.textMuted }]}>
+                {user?.email}
+              </Text>
+            ) : null}
             {user?.bio ? (
               <Text numberOfLines={1} style={[styles.cardSub, { color: palette.textSecondary }]}>
                 {user.bio}
@@ -412,148 +428,172 @@ export default function SettingsScreen() {
           <Text style={[styles.signOutText, { color: palette.danger }]}>Sign out</Text>
         </Pressable>
       </ScrollView>
+      </BlurTargetView>
 
-      {/* Edit Profile Modal */}
-      <Modal visible={profileOpen} transparent animationType="fade" onRequestClose={() => setProfileOpen(false)}>
-        <Pressable style={[styles.backdrop, { backgroundColor: palette.overlayScrim }]} onPress={() => setProfileOpen(false)}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={styles.sheetWrap}>
-            <GlassSurface variant="deep" borderRadius={26} contentStyle={styles.sheet}>
-              <View style={styles.rowBetween}>
-                <Text style={[styles.sheetTitle, { color: palette.text }]}>Edit profile</Text>
-                <Pressable onPress={() => setProfileOpen(false)}>
-                  <X size={18} color={palette.textSecondary} />
-                </Pressable>
-              </View>
-              <TextInput
-                value={editName}
-                onChangeText={setEditName}
-                placeholder="Full name"
-                placeholderTextColor={palette.textMuted}
-                style={[styles.input, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
-              />
-              <TextInput
-                value={editAge}
-                onChangeText={(t) => setEditAge(t.replace(/[^0-9]/g, '').slice(0, 3))}
-                placeholder="Age"
-                keyboardType="number-pad"
-                placeholderTextColor={palette.textMuted}
-                style={[styles.input, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
-              />
-              <TextInput
-                value={editBio}
-                onChangeText={setEditBio}
-                placeholder="Bio"
-                multiline
-                placeholderTextColor={palette.textMuted}
-                style={[styles.input, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong, minHeight: 72 }]}
-              />
-              <Pressable onPress={() => void handleSaveProfile()} style={[styles.saveBtn, { backgroundColor: Brand.lime }]}>
-                <Text style={[styles.saveBtnText, { color: Brand.limeInk }]}>Save changes</Text>
-              </Pressable>
-            </GlassSurface>
+      {/* Edit Profile Overlay */}
+      <BlurredOverlay
+        visible={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        blurTarget={blurTargetRef}>
+        <GlassSurface
+          variant="deep"
+          borderRadius={26}
+          blurTarget={blurTargetRef}
+          contentStyle={styles.sheet}>
+          <View style={styles.rowBetween}>
+            <Text style={[styles.sheetTitle, { color: palette.text }]}>Edit profile</Text>
+            <Pressable onPress={() => setProfileOpen(false)}>
+              <X size={18} color={palette.textSecondary} />
+            </Pressable>
+          </View>
+          <TextInput
+            value={editName}
+            onChangeText={setEditName}
+            placeholder="Full name"
+            placeholderTextColor={palette.textMuted}
+            style={[styles.input, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
+          />
+          <TextInput
+            value={editAge}
+            onChangeText={(t) => setEditAge(t.replace(/[^0-9]/g, '').slice(0, 3))}
+            placeholder="Age"
+            keyboardType="number-pad"
+            placeholderTextColor={palette.textMuted}
+            style={[styles.input, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong }]}
+          />
+          <TextInput
+            value={editBio}
+            onChangeText={setEditBio}
+            placeholder="Bio"
+            multiline
+            placeholderTextColor={palette.textMuted}
+            style={[styles.input, { color: palette.text, backgroundColor: palette.input, borderColor: palette.borderStrong, minHeight: 72 }]}
+          />
+          <Pressable onPress={() => void handleSaveProfile()} style={[styles.saveBtn, { backgroundColor: Brand.lime }]}>
+            <Text style={[styles.saveBtnText, { color: Brand.limeInk }]}>Save changes</Text>
           </Pressable>
-        </Pressable>
-      </Modal>
+        </GlassSurface>
+      </BlurredOverlay>
 
-      {/* Invite QR Modal */}
-      <Modal visible={qrOpen} transparent animationType="fade" onRequestClose={() => setQrOpen(false)}>
-        <Pressable style={[styles.backdrop, { backgroundColor: palette.overlayScrim }]} onPress={() => setQrOpen(false)}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={styles.sheetWrap}>
-            <GlassSurface variant="deep" borderRadius={28} contentStyle={[styles.sheet, { alignItems: 'center' }]}>
-              <Text style={[styles.sheetTitle, { color: palette.text }]}>Share invite</Text>
-              <InviteMatrix value={inviteCode} size={172} />
-              <Text style={[styles.cardSub, { color: palette.textSecondary, fontFamily: Fonts.mono }]}>
-                @{user?.username || user?.id}
+      {/* Invite QR Overlay */}
+      <BlurredOverlay
+        visible={qrOpen}
+        onClose={() => setQrOpen(false)}
+        blurTarget={blurTargetRef}>
+        <GlassSurface
+          variant="deep"
+          borderRadius={28}
+          blurTarget={blurTargetRef}
+          contentStyle={[styles.sheet, { alignItems: 'center' }]}>
+          <View style={[styles.rowBetween, { width: '100%' }]}>
+            <Text style={[styles.sheetTitle, { color: palette.text }]}>Share invite</Text>
+            <Pressable onPress={() => setQrOpen(false)}>
+              <X size={18} color={palette.textSecondary} />
+            </Pressable>
+          </View>
+          <InviteMatrix value={inviteCode} size={184} />
+          <Text style={[styles.cardSub, { color: palette.textSecondary, fontFamily: Fonts.mono }]}>
+            @{user?.username || user?.id}
+          </Text>
+          <Pressable
+            onPress={async () => {
+              await Clipboard.setStringAsync(inviteCode);
+              setCopiedInvite(true);
+              setTimeout(() => setCopiedInvite(false), 1500);
+            }}
+            style={[styles.saveBtn, { backgroundColor: Brand.lime, width: '100%' }]}>
+            {copiedInvite ? (
+              <Check size={16} color={Brand.limeInk} />
+            ) : (
+              <Copy size={16} color={Brand.limeInk} />
+            )}
+            <Text style={[styles.saveBtnText, { color: Brand.limeInk }]}>
+              {copiedInvite ? 'Copied' : 'Copy invite link'}
+            </Text>
+          </Pressable>
+        </GlassSurface>
+      </BlurredOverlay>
+
+      {/* Linked Devices Overlay */}
+      <BlurredOverlay
+        visible={devicesOpen}
+        onClose={() => setDevicesOpen(false)}
+        blurTarget={blurTargetRef}>
+        <GlassSurface
+          variant="deep"
+          borderRadius={26}
+          blurTarget={blurTargetRef}
+          contentStyle={styles.sheet}>
+          <View style={styles.rowBetween}>
+            <Text style={[styles.sheetTitle, { color: palette.text }]}>Linked devices</Text>
+            <Pressable onPress={() => setDevicesOpen(false)}>
+              <X size={18} color={palette.textSecondary} />
+            </Pressable>
+          </View>
+          {devices.map((d) => (
+            <View key={d.id} style={[styles.deviceRow, { backgroundColor: palette.backgroundElement }]}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text numberOfLines={1} style={[styles.cardTitle, { color: palette.text }]}>
+                  {d.isCurrent ? 'This device' : d.userAgent || 'Relay client'}
+                </Text>
+                <Text style={[styles.cardSub, { color: palette.textMuted, fontFamily: Fonts.mono }]}>
+                  {d.ipAddress || 'Private network'}
+                </Text>
+              </View>
+              <Pressable onPress={() => void revokeDevice(d.id)}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: palette.danger }}>
+                  {d.isCurrent ? 'Sign out' : 'Revoke'}
+                </Text>
+              </Pressable>
+            </View>
+          ))}
+          {devices.length === 0 ? (
+            <Text style={[styles.cardSub, { color: palette.textSecondary }]}>No active sessions found.</Text>
+          ) : null}
+        </GlassSurface>
+      </BlurredOverlay>
+
+      {/* Blocked Users Overlay */}
+      <BlurredOverlay
+        visible={blocksOpen}
+        onClose={() => setBlocksOpen(false)}
+        blurTarget={blurTargetRef}>
+        <GlassSurface
+          variant="deep"
+          borderRadius={26}
+          blurTarget={blurTargetRef}
+          contentStyle={styles.sheet}>
+          <View style={styles.rowBetween}>
+            <Text style={[styles.sheetTitle, { color: palette.text }]}>Blocked users</Text>
+            <Pressable onPress={() => setBlocksOpen(false)}>
+              <X size={18} color={palette.textSecondary} />
+            </Pressable>
+          </View>
+          {blockedUsers.map((u) => (
+            <View key={u.id} style={[styles.deviceRow, { backgroundColor: palette.backgroundElement }]}>
+              <Text style={[styles.cardTitle, { color: palette.text, flex: 1 }]}>
+                {u.name}
               </Text>
-              <Pressable
-                onPress={async () => {
-                  await Clipboard.setStringAsync(inviteCode);
-                  setCopiedInvite(true);
-                  setTimeout(() => setCopiedInvite(false), 1500);
-                }}
-                style={[styles.saveBtn, { backgroundColor: Brand.lime, width: '100%' }]}>
-                {copiedInvite ? (
-                  <Check size={16} color={Brand.limeInk} />
-                ) : (
-                  <Copy size={16} color={Brand.limeInk} />
-                )}
-                <Text style={[styles.saveBtnText, { color: Brand.limeInk }]}>
-                  {copiedInvite ? 'Copied' : 'Copy invite link'}
+              <Pressable onPress={() => void toggleBlockUser(u.id, false)}>
+                <Text style={{ fontSize: 12, fontWeight: '700', color: palette.accentText }}>
+                  Unblock
                 </Text>
               </Pressable>
-            </GlassSurface>
-          </Pressable>
-        </Pressable>
-      </Modal>
+            </View>
+          ))}
+          {blockedUsers.length === 0 ? (
+            <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+              No users are blocked.
+            </Text>
+          ) : null}
+        </GlassSurface>
+      </BlurredOverlay>
 
-      {/* Linked Devices Modal */}
-      <Modal visible={devicesOpen} transparent animationType="fade" onRequestClose={() => setDevicesOpen(false)}>
-        <Pressable style={[styles.backdrop, { backgroundColor: palette.overlayScrim }]} onPress={() => setDevicesOpen(false)}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={styles.sheetWrap}>
-            <GlassSurface variant="deep" borderRadius={26} contentStyle={styles.sheet}>
-              <View style={styles.rowBetween}>
-                <Text style={[styles.sheetTitle, { color: palette.text }]}>Linked devices</Text>
-                <Pressable onPress={() => setDevicesOpen(false)}>
-                  <X size={18} color={palette.textSecondary} />
-                </Pressable>
-              </View>
-              {devices.map((d) => (
-                <View key={d.id} style={[styles.deviceRow, { backgroundColor: palette.backgroundElement }]}>
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text numberOfLines={1} style={[styles.cardTitle, { color: palette.text }]}>
-                      {d.isCurrent ? 'This device' : d.userAgent || 'Relay client'}
-                    </Text>
-                    <Text style={[styles.cardSub, { color: palette.textMuted, fontFamily: Fonts.mono }]}>
-                      {d.ipAddress || 'Private network'}
-                    </Text>
-                  </View>
-                  <Pressable onPress={() => void revokeDevice(d.id)}>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: palette.danger }}>
-                      {d.isCurrent ? 'Sign out' : 'Revoke'}
-                    </Text>
-                  </Pressable>
-                </View>
-              ))}
-              {devices.length === 0 ? (
-                <Text style={[styles.cardSub, { color: palette.textSecondary }]}>No active sessions found.</Text>
-              ) : null}
-            </GlassSurface>
-          </Pressable>
-        </Pressable>
-      </Modal>
-
-      {/* Blocked Users Modal */}
-      <Modal visible={blocksOpen} transparent animationType="fade" onRequestClose={() => setBlocksOpen(false)}>
-        <Pressable style={[styles.backdrop, { backgroundColor: palette.overlayScrim }]} onPress={() => setBlocksOpen(false)}>
-          <Pressable onPress={(e) => e.stopPropagation()} style={styles.sheetWrap}>
-            <GlassSurface variant="deep" borderRadius={26} contentStyle={styles.sheet}>
-              <View style={styles.rowBetween}>
-                <Text style={[styles.sheetTitle, { color: palette.text }]}>Blocked users</Text>
-                <Pressable onPress={() => setBlocksOpen(false)}>
-                  <X size={18} color={palette.textSecondary} />
-                </Pressable>
-              </View>
-              {blockedUsers.map((u) => (
-                <View key={u.id} style={[styles.deviceRow, { backgroundColor: palette.backgroundElement }]}>
-                  <Text style={[styles.cardTitle, { color: palette.text, flex: 1 }]}>
-                    {u.name}
-                  </Text>
-                  <Pressable onPress={() => void toggleBlockUser(u.id, false)}>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: palette.accentText }}>
-                      Unblock
-                    </Text>
-                  </Pressable>
-                </View>
-              ))}
-              {blockedUsers.length === 0 ? (
-                <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
-                  No users are blocked.
-                </Text>
-              ) : null}
-            </GlassSurface>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <SignalDiagnosticsOverlay
+        visible={signalOpen}
+        onClose={() => setSignalOpen(false)}
+        blurTarget={blurTargetRef}
+      />
 
       {/* Unused icon import safeguard */}
       <View style={{ display: 'none' }}>
