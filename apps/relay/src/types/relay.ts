@@ -264,9 +264,29 @@ export type ActiveCallSignal = {
   callId: string;
   peerUserId: string;
   peerName: string;
+  peerImage?: string | null;
   conversationId?: string | null;
   kind: 'voice' | 'video';
   direction: 'incoming' | 'outgoing';
   state: 'ringing' | 'connecting' | 'connected' | 'declined' | 'busy' | 'ended';
   startedAt?: number;
+};
+
+export type WallpaperPresetId =
+  | 'none'
+  | 'midnight'
+  | 'lime-dusk'
+  | 'ocean'
+  | 'aurora'
+  | 'plum'
+  | 'graphite'
+  | 'sand'
+  | 'custom';
+
+export type ChatWallpaperConfig = {
+  preset: WallpaperPresetId;
+  imageUri?: string | null;
+  overlayOpacity: number;
+  overlayTone: 'auto' | 'dark' | 'light';
+  blurAmount?: number;
 };

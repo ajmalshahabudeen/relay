@@ -263,6 +263,10 @@ export async function DELETE(
 
   await prisma.user.delete({ where: { id } });
 
+  void callInternalApi(`/internal/avatars/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+
   void callInternalApi("/internal/events/publish", {
     method: "POST",
     body: JSON.stringify({

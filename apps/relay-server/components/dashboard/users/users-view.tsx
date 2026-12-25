@@ -118,6 +118,7 @@ export function UsersView({
 
   const [createOpen, setCreateOpen] = useState(false);
   const [detailsUserId, setDetailsUserId] = useState<string | null>(null);
+  const [previewAvatarUser, setPreviewAvatarUser] = useState<AdminUserRecord | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminUserRecord | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
@@ -267,12 +268,25 @@ export function UsersView({
             const u = row.original;
             return (
               <div className="flex min-w-[200px] items-center gap-3">
-                <Avatar size="sm">
-                  {u.image ? <AvatarImage src={u.image} alt={u.name} /> : null}
-                  <AvatarFallback className="bg-white/8 text-[10px] font-bold text-foreground">
-                    {getInitials(u)}
-                  </AvatarFallback>
-                </Avatar>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (u.image) setPreviewAvatarUser(u);
+                    else setDetailsUserId(u.id);
+                  }}
+                  aria-label={u.image ? `View ${u.name}'s profile photo` : `View ${u.name}'s details`}
+                  className={cn(
+                    "shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60",
+                    u.image && "cursor-pointer transition-transform hover:scale-105"
+                  )}
+                >
+                  <Avatar size="sm">
+                    {u.image ? <AvatarImage src={u.image} alt={u.name} /> : null}
+                    <AvatarFallback className="bg-white/8 text-[10px] font-bold text-foreground">
+                      {getInitials(u)}
+                    </AvatarFallback>
+                  </Avatar>
+                </button>
                 <div className="flex min-w-0 flex-col">
                   <div className="flex items-center gap-1.5">
                     <span className="truncate text-sm font-semibold text-foreground">
@@ -946,6 +960,38 @@ export function UsersView({
         userId={detailsUserId}
         onClose={() => setDetailsUserId(null)}
       />
+
+      {/* Profile Photo Preview Modal */}
+      <Dialog
+        isOpen={Boolean(previewAvatarUser)}
+        onOpenChange={(open) => {
+          if (!open) setPreviewAvatarUser(null);
+        }}
+        className="relay-glass-deep border border-white/14 bg-[#0a0a0c] sm:max-w-[440px]"
+      >
+        <DialogHeader>
+          <DialogTitle className="text-lg font-bold text-foreground">
+            {previewAvatarUser?.name}
+          </DialogTitle>
+          <DialogDescription className="text-xs text-muted-foreground">
+            {previewAvatarUser?.username
+              ? `@${previewAvatarUser.username}`
+              : previewAvatarUser?.emailIsSynthetic
+                ? "Username only"
+                : previewAvatarUser?.email}
+          </DialogDescription>
+        </DialogHeader>
+        {previewAvatarUser?.image ? (
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/60">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={previewAvatarUser.image}
+              alt={`${previewAvatarUser.name} profile photo`}
+              className="max-h-[420px] w-full object-contain"
+            />
+          </div>
+        ) : null}
+      </Dialog>
 
       {/* Delete Confirmation Modal */}
       <Dialog

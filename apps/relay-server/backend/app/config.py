@@ -60,6 +60,9 @@ class Settings(BaseSettings):
     spool_dir: str = "/spool"
     spool_max_file_bytes: int = 2 * 1024 * 1024 * 1024  # 2 GiB default safety cap per encrypted blob
     spool_orphan_max_age_seconds: int = 7200  # 2 hours
+    # Persistent Docker storage directory for user profile photos
+    avatars_dir: str = "/avatars"
+    avatar_max_bytes: int = 8 * 1024 * 1024  # 8 MiB safety cap per profile photo
     file_inactivity_days: int = 60
     cleanup_interval_seconds: int = 900  # 15 minutes
     storage_upload_max_retries: int = 3

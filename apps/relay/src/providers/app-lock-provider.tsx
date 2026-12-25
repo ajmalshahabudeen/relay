@@ -28,7 +28,9 @@ import {
   DEFAULT_APP_LOCK_TIMEOUT_SEC,
   authenticateWithDeviceLock,
   getDeviceSecurityCapabilities,
+  isAppLockSuppressed,
   setAppLockedFlag,
+  withAppLockSuppressed,
   type DeviceSecurityCapabilities,
 } from '@/lib/app-lock';
 import { hapticError, hapticSelection, hapticSuccess } from '@/lib/haptics';
@@ -216,8 +218,13 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // Never veil or re-lock while the OS biometric / lockscreen prompt is open.
-      if (authPromptInFlightRef.current) {
+      // Never veil or re-lock while the OS biometric prompt or an external
+      // file/photo/camera picker or share sheet is active.
+      if (authPromptInFlightRef.current || isAppLockSuppressed()) {
+        if (nextState === 'active') {
+          backgroundedAtRef.current = null;
+          setPrivacyVeil(false);
+        }
         return;
       }
 
@@ -434,7 +441,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
                 {missingLockOnUnlock ? (
                   <View style={styles.recoveryRow}>
                     <Pressable
-                      onPress={() => void Linking.openSettings().catch(() => {})}
+                      onPress={() => void withAppLockSuppressed(() => Linking.openSettings().catch(() => {}))}
                       style={[
                         styles.secondaryBtn,
                         {

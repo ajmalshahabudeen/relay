@@ -1,6 +1,11 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "@workspace/ui/components/avatar";
 import { Badge } from "@workspace/ui/components/badge";
 import {
   Dialog,
@@ -17,6 +22,7 @@ type DetailedUser = {
   email: string;
   emailIsSynthetic: boolean;
   emailVerified: boolean;
+  image: string | null;
   username: string | null;
   displayUsername: string | null;
   role: "admin" | "user";
@@ -46,11 +52,13 @@ export function UserDetailsDialog({
   const [user, setUser] = useState<DetailedUser | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [photoOpen, setPhotoOpen] = useState(false);
 
   useEffect(() => {
     if (!userId) {
       setUser(null);
       setError(null);
+      setPhotoOpen(false);
       return;
     }
     let cancelled = false;
@@ -91,13 +99,52 @@ export function UserDetailsDialog({
       className="relay-glass-deep border border-white/14 bg-[#0a0a0c] sm:max-w-[520px]"
     >
       <DialogHeader>
-        <DialogTitle className="text-lg font-bold text-foreground">
-          {user?.name || "User details"}
-        </DialogTitle>
-        <DialogDescription className="text-xs text-muted-foreground">
-          {user?.username ? `@${user.username}` : user?.emailIsSynthetic ? "Username only" : user?.email}
-        </DialogDescription>
+        <div className="flex items-center gap-3.5">
+          {user ? (
+            <button
+              type="button"
+              disabled={!user.image}
+              onClick={() => {
+                if (user.image) setPhotoOpen((v) => !v);
+              }}
+              aria-label={user.image ? "Toggle full profile photo" : undefined}
+              className={user.image ? "cursor-pointer rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/60" : "rounded-full"}
+            >
+              <Avatar className="size-12 ring-1 ring-white/15">
+                {user.image ? <AvatarImage src={user.image} alt={user.name} /> : null}
+                <AvatarFallback className="bg-white/8 text-sm font-bold text-foreground">
+                  {(user.name || user.username || "U")
+                    .trim()
+                    .split(/\s+/)
+                    .slice(0, 2)
+                    .map((p) => p[0] ?? "")
+                    .join("")
+                    .toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+            </button>
+          ) : null}
+          <div className="min-w-0 flex-1">
+            <DialogTitle className="truncate text-lg font-bold text-foreground">
+              {user?.name || "User details"}
+            </DialogTitle>
+            <DialogDescription className="truncate text-xs text-muted-foreground">
+              {user?.username ? `@${user.username}` : user?.emailIsSynthetic ? "Username only" : user?.email}
+            </DialogDescription>
+          </div>
+        </div>
       </DialogHeader>
+
+      {photoOpen && user?.image ? (
+        <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/60">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src={user.image}
+            alt={`${user.name} profile photo`}
+            className="max-h-72 w-full object-contain"
+          />
+        </div>
+      ) : null}
 
       {loading ? (
         <div className="flex flex-col gap-3 py-2">

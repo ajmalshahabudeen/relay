@@ -6,11 +6,13 @@ import {
   BellOff,
   Bookmark,
   CheckCheck,
+  CircleDot,
   Info,
   MessageSquarePlus,
   Pin,
   Search,
   Timer,
+  User as UserIcon,
   Volume2,
   X,
 } from 'lucide-react-native';
@@ -33,8 +35,10 @@ import { RelayAvatar } from '@/components/avatar';
 import { BlurredOverlay } from '@/components/blurred-overlay';
 import { GlassSurface } from '@/components/glass-surface';
 import { MessageTicks } from '@/components/message-ticks';
+import { ProfilePhotoViewer } from '@/components/profile-photo-viewer';
 import { RelayLogoBadge } from '@/components/relay-logo';
 import { SignalDiagnosticsOverlay, SignalPill } from '@/components/signal-pill';
+import { StatusViewerModal } from '@/components/status-viewer-modal';
 import { BottomTabInset, Brand, Radii } from '@/constants/theme';
 import {
   formatConversationTime,
@@ -43,11 +47,11 @@ import {
   getConversationPeer,
   getMessagePreview,
 } from '@/lib/format';
-import { hapticImpact } from '@/lib/haptics';
+import { hapticImpact, hapticSelection } from '@/lib/haptics';
 import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
-import type { Conversation } from '@/types/relay';
+import type { Conversation, StatusItem } from '@/types/relay';
 
 type FilterTab = 'all' | 'unread' | 'groups' | 'pinned' | 'archived';
 
@@ -63,13 +67,15 @@ export default function ChatsScreen() {
   const {
     user,
     conversations,
+    statuses,
     onlineUserIds,
     typingByConversation,
     refreshAll,
     updateConversation,
     createConversation,
+    markStatusViewed,
   } = useRelay();
-  const { palette, isDark } = useRelayTheme();
+  const { palette } = useRelayTheme();
   const blurTargetRef = useRegisterTabBlurTarget('chats');
   const insets = useSafeAreaInsets();
 
@@ -78,8 +84,84 @@ export default function ChatsScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [menuConv, setMenuConv] = useState<Conversation | null>(null);
   const [signalOpen, setSignalOpen] = useState(false);
+  const [avatarMenuTarget, setAvatarMenuTarget] = useState<{
+    name: string;
+    subtitle: string | null;
+    image: string | null;
+    seed: string;
+    kind: 'direct' | 'group' | 'self';
+    statuses: StatusItem[];
+  } | null>(null);
+  const [statusViewerState, setStatusViewerState] = useState<{
+    items: StatusItem[];
+    initialIndex: number;
+  } | null>(null);
+  const [photoViewerTarget, setPhotoViewerTarget] = useState<{
+    name: string;
+    subtitle: string | null;
+    image: string | null;
+    seed: string;
+    kind: 'direct' | 'group' | 'self';
+  } | null>(null);
 
   const onlineSet = useMemo(() => new Set(onlineUserIds), [onlineUserIds]);
+
+  // Group non-expired statuses by author, oldest → newest for story playback.
+  const statusesByAuthor = useMemo(() => {
+    const now = Date.now();
+    const map = new Map<string, StatusItem[]>();
+    for (const s of statuses) {
+      if (new Date(s.expiresAt).getTime() <= now) continue;
+      const list = map.get(s.authorId) ?? [];
+      list.push(s);
+      map.set(s.authorId, list);
+    }
+    for (const list of map.values()) {
+      list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+    }
+    return map;
+  }, [statuses]);
+
+  const handleAvatarPress = (conv: Conversation) => {
+    const title = getConversationDisplayTitle(conv, user?.id);
+    const peer = getConversationPeer(conv, user?.id);
+    const authorId = conv.kind === 'self' ? user?.id : peer?.id;
+    const authorStatuses = authorId ? statusesByAuthor.get(authorId) ?? [] : [];
+    const profileMeta = {
+      name: title,
+      subtitle:
+        conv.kind === 'self'
+          ? 'Saved Notes'
+          : conv.kind === 'group'
+            ? `${conv.members.length} members`
+            : peer?.username
+              ? `@${peer.username}`
+              : null,
+      image: conv.avatar || peer?.image || null,
+      seed: conv.id,
+      kind: conv.kind,
+    };
+
+    hapticSelection();
+
+    // Status first when there is at least one unviewed update.
+    if (authorStatuses.length > 0) {
+      const firstUnviewedIdx = authorStatuses.findIndex((s) => !s.viewed);
+      if (firstUnviewedIdx !== -1) {
+        setStatusViewerState({
+          items: authorStatuses,
+          initialIndex: firstUnviewedIdx,
+        });
+        return;
+      }
+      // All statuses already viewed → show menu to pick Status or Profile photo.
+      setAvatarMenuTarget({ ...profileMeta, statuses: authorStatuses });
+      return;
+    }
+
+    // No active status updates → open profile photo viewer directly.
+    setPhotoViewerTarget(profileMeta);
+  };
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -121,6 +203,14 @@ export default function ChatsScreen() {
     const isMuted = Boolean(item.mutedUntil && new Date(item.mutedUntil) > new Date());
     const last = item.lastMessage;
     const isMine = last?.senderId === user?.id;
+    const authorId = item.kind === 'self' ? user?.id : peer?.id;
+    const authorStatuses = authorId ? statusesByAuthor.get(authorId) ?? [] : [];
+    const statusRing: 'none' | 'unviewed' | 'viewed' =
+      authorStatuses.length === 0
+        ? 'none'
+        : authorStatuses.some((s) => !s.viewed)
+          ? 'unviewed'
+          : 'viewed';
 
     return (
       <Animated.View entering={FadeInDown.delay(Math.min(index * 24, 180)).duration(240)}>
@@ -144,6 +234,8 @@ export default function ChatsScreen() {
             kind={item.kind}
             size={50}
             online={isOnline}
+            statusRing={statusRing}
+            onPress={() => handleAvatarPress(item)}
           />
 
           <View style={styles.rowBody}>
@@ -472,6 +564,93 @@ export default function ChatsScreen() {
         visible={signalOpen}
         onClose={() => setSignalOpen(false)}
         blurTarget={blurTargetRef}
+      />
+
+      {/* Avatar choice menu (shown when all active statuses are already viewed) */}
+      <BlurredOverlay
+        visible={Boolean(avatarMenuTarget)}
+        onClose={() => setAvatarMenuTarget(null)}
+        blurTarget={blurTargetRef}
+        maxWidth={320}>
+        {avatarMenuTarget ? (
+          <GlassSurface
+            variant="deep"
+            borderRadius={26}
+            blurTarget={blurTargetRef}
+            contentStyle={styles.modalCard}>
+            <View style={[styles.modalHead, { flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+              <RelayAvatar
+                name={avatarMenuTarget.name}
+                image={avatarMenuTarget.image}
+                seed={avatarMenuTarget.seed}
+                kind={avatarMenuTarget.kind}
+                size={40}
+              />
+              <View style={{ flex: 1 }}>
+                <Text numberOfLines={1} style={[styles.modalTitle, { color: palette.text }]}>
+                  {avatarMenuTarget.name}
+                </Text>
+                <Text style={[styles.modalSub, { color: palette.textMuted }]}>
+                  {avatarMenuTarget.statuses.length} viewed{' '}
+                  {avatarMenuTarget.statuses.length === 1 ? 'status' : 'statuses'}
+                </Text>
+              </View>
+            </View>
+
+            <Pressable
+              onPress={() => {
+                const target = avatarMenuTarget;
+                setAvatarMenuTarget(null);
+                setStatusViewerState({ items: target.statuses, initialIndex: 0 });
+              }}
+              style={({ pressed }) => [
+                styles.menuRow,
+                { backgroundColor: pressed ? palette.backgroundElement : 'transparent' },
+              ]}>
+              <CircleDot size={18} color={palette.accentText} />
+              <Text style={[styles.menuLabel, { color: palette.text }]}>View status</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                const target = avatarMenuTarget;
+                setAvatarMenuTarget(null);
+                setPhotoViewerTarget({
+                  name: target.name,
+                  subtitle: target.subtitle,
+                  image: target.image,
+                  seed: target.seed,
+                  kind: target.kind,
+                });
+              }}
+              style={({ pressed }) => [
+                styles.menuRow,
+                { backgroundColor: pressed ? palette.backgroundElement : 'transparent' },
+              ]}>
+              <UserIcon size={18} color={palette.text} />
+              <Text style={[styles.menuLabel, { color: palette.text }]}>View profile photo</Text>
+            </Pressable>
+          </GlassSurface>
+        ) : null}
+      </BlurredOverlay>
+
+      <StatusViewerModal
+        visible={Boolean(statusViewerState)}
+        items={statusViewerState?.items ?? []}
+        initialIndex={statusViewerState?.initialIndex ?? 0}
+        currentUserId={user?.id}
+        onClose={() => setStatusViewerState(null)}
+        onViewStatus={(sid) => void markStatusViewed(sid)}
+      />
+
+      <ProfilePhotoViewer
+        visible={Boolean(photoViewerTarget)}
+        name={photoViewerTarget?.name}
+        subtitle={photoViewerTarget?.subtitle}
+        image={photoViewerTarget?.image}
+        seed={photoViewerTarget?.seed}
+        kind={photoViewerTarget?.kind}
+        onClose={() => setPhotoViewerTarget(null)}
       />
     </View>
   );

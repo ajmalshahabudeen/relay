@@ -28,6 +28,7 @@ import {
 import { BlurredOverlay } from '@/components/blurred-overlay';
 import { GlassSurface } from '@/components/glass-surface';
 import { Brand, Fonts, Radii } from '@/constants/theme';
+import { withAppLockSuppressed } from '@/lib/app-lock';
 import {
   checkForAppUpdate,
   downloadAndInstallUpdate,
@@ -250,7 +251,7 @@ export function AppUpdateProvider({ children }: { children: ReactNode }) {
                 <Text style={[styles.errText, { color: palette.danger }]}>{installError}</Text>
                 {fallbackUrl ? (
                   <Pressable
-                    onPress={() => void Linking.openURL(fallbackUrl).catch(() => {})}
+                    onPress={() => void withAppLockSuppressed(() => Linking.openURL(fallbackUrl).catch(() => {}))}
                     style={styles.fallbackRow}>
                     <ExternalLink size={14} color={palette.accentText} />
                     <Text style={[styles.fallbackText, { color: palette.accentText }]}>

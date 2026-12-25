@@ -5,6 +5,8 @@ import * as IntentLauncher from 'expo-intent-launcher';
 import * as Linking from 'expo-linking';
 import { Platform } from 'react-native';
 
+import { withAppLockSuppressed } from './app-lock';
+
 import { relayDb } from '@/db/database';
 
 const DEFAULT_GITHUB_REPO = 'ajmalshahabudeen/relay';
@@ -281,7 +283,7 @@ export async function downloadAndInstallUpdate(
 
   if (Platform.OS !== 'android' || !update.apkAsset) {
     try {
-      await Linking.openURL(fallbackUrl);
+      await withAppLockSuppressed(() => Linking.openURL(fallbackUrl));
       return { ok: true, method: 'browser' };
     } catch {
       return {
@@ -324,11 +326,13 @@ export async function downloadAndInstallUpdate(
     }
 
     onStatus?.('Opening installer…');
-    await IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
-      data: downloaded.contentUri,
-      type: 'application/vnd.android.package-archive',
-      flags: FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK,
-    });
+    await withAppLockSuppressed(() =>
+      IntentLauncher.startActivityAsync('android.intent.action.VIEW', {
+        data: downloaded.contentUri,
+        type: 'application/vnd.android.package-archive',
+        flags: FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK,
+      })
+    );
     return { ok: true, method: 'installer' };
   } catch {
     return {

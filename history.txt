@@ -468,3 +468,69 @@
 - Verified:
   - Mocked `expo-sqlite` concurrency stress test firing 6 simultaneous writes/transactions (plus post-error queue recovery check) passed (`SQLITE_SERIALIZATION_OK { maxConcurrentTx: 1 }`).
   - `apps/relay` `bunx tsc --noEmit` passed (`exit 0`).
+
+
+[2026-12-25]
+- Request: Implement 9 features across `apps/relay` and `apps/relay-server`: (1) profile photo upload saved in Docker storage and shown in `/dashboard/users`, (2) chat list avatar click showing unviewed status first or a Status/Profile-photo menu once viewed, (3) fix & redesign broken caller UI texts/layout, (4) device-only chat wallpapers with overlay visibility control, (5) fix app lock prompting after picking files to send, (6) edgeless image/video bubbles showing bottom time overlay + swipeable fullscreen preview, (7) full Unicode emoji list in chats, (8) swipe-right-to-reply + multi-select message deletion, and (9) Images/Videos/Files/Links tabs in chat/user profile info screen.
+- Actions:
+  - Installed `expo-video@~58.0.14` and `unicode-emoji-json@0.9.0` (1,914 official Unicode emojis across 9 groups) in `apps/relay` via `bun add`.
+  - Docker Avatar Storage & Dashboard (`apps/relay-server`):
+    - Added `relay_avatars:/avatars` volume in `compose.yaml`, created `/avatars` owned by `relay:relay` in `backend/Dockerfile`, and added `avatars_dir`/`avatar_max_bytes` in `backend/app/config.py`.
+    - Added `X-Ops-Token`-protected `POST /internal/avatars/{user_id}`, `GET /internal/avatars/{filename}`, and `DELETE /internal/avatars/{user_id}` in `backend/app/main.py` with strict filename regex validation, image magic-byte sniffing (JPEG/PNG/WebP/GIF), 8 MB limit, atomic `.part` swap, and old-avatar cleanup.
+    - Added `app/api/client/me/avatar/route.ts` (`POST`/`DELETE` supporting multipart & raw uploads, updating `user.image` to `/api/avatars/{filename}`) and `app/api/avatars/[filename]/route.ts` (`GET` CORS-enabled immutable image proxy).
+    - Added avatar cleanup on user deletion in `app/api/admin/users/[id]/route.ts` and added clickable profile photo previews in `components/dashboard/users/users-view.tsx` and `user-details-dialog.tsx`.
+  - App Lock Suppression (`apps/relay`):
+    - Added `withAppLockSuppressed()` / `isAppLockSuppressed()` with a 1.2s post-dismiss grace window in `src/lib/app-lock.ts` and honored it inside `src/providers/app-lock-provider.tsx`.
+    - Wrapped all `ImagePicker`, `DocumentPicker`, `Share.share`, `Linking.openURL`/`openSettings`, and `IntentLauncher` calls across `chat/[id].tsx`, `chat/info/[id].tsx`, `(tabs)/settings.tsx`, `chat-wallpaper-sheet.tsx`, `media-viewer-modal.tsx`, `app-updater.ts`, and `app-update-overlay.tsx`.
+  - Client Data & Helpers (`apps/relay`):
+    - Added `resolveAvatarUrl()` and `relayUploadAvatar()` in `src/lib/api-client.ts`; added `peerImage` and wallpaper types in `src/types/relay.ts`.
+    - Added `markMessagesDeletedForMe()` and `markStatusViewed()` across `src/db/{schema.ts,database.ts,database.web.ts}` and exposed `uploadAvatar()`, `removeAvatar()`, and `markStatusViewed()` in `src/providers/relay-provider.tsx`.
+    - Created `src/lib/wallpaper.ts` storing 8 presets + custom gallery photos (`Paths.document/wallpapers/`), overlay opacity/tint, and blur strictly on-device with zero server calls.
+  - Shared Components (`apps/relay/src/components`):
+    - Upgraded `avatar.tsx` with automatic `resolveAvatarUrl()`, lime/muted `statusRing`, and clickable `onPress`.
+    - Created `chat-wallpaper-sheet.tsx`, `status-viewer-modal.tsx`, `profile-photo-viewer.tsx`, `media-viewer-modal.tsx` (`expo-video` `VideoView` with `surfaceType="textureView"` auto-pausing inactive slides + double-tap zoom), `emoji-picker.tsx` (`unicode-emoji-json` 9 groups + persisted `Recent`, search, virtualized 8-col grid, `Emoji`/`Big` tabs + backspace), and `swipe-reply-row.tsx` (`Gesture.Pan()` + Reanimated + haptic pulse).
+    - Updated `incoming-call-overlay.tsx` with caller photo and clean line heights.
+  - Screens (`apps/relay/src/app`):
+    - Updated `(tabs)/chats.tsx` (status rings + avatar tap opens unviewed status immediately, viewed-only menu for Status vs Profile photo, or direct Profile photo viewer when no active status) and `(tabs)/status.tsx` (shared `StatusViewerModal` + synced `viewed` rings).
+    - Redesigned `call/[id].tsx` (ambient pulse rings, peer photo, clean non-clipping typography, call kind pill, human-readable status labels, labeled glass controls dock).
+    - Updated `(tabs)/settings.tsx` (profile photo upload/camera/remove + preview, global device-only Chat wallpaper sheet).
+    - Updated `chat/[id].tsx` (local wallpaper + scrim, edgeless image/video bubbles showing only bottom time/ticks scrim or caption below, swipeable `MediaViewerModal`, full `EmojiPicker` in composer & reaction `+`, `SwipeReplyRow`, multi-select deletion header/bar/confirm modal).
+    - Updated `chat/info/[id].tsx` (clickable avatar preview, **Shared in this chat** 4-tab viewer for Images/Videos/Files/Links, per-chat local wallpaper card).
+  - Updated `docs.md` across all touched folders in `apps/relay-server` and `apps/relay`.
+- Verified:
+  - Python `py_compile` (`config.py`, `main.py`) & avatar filename regex check passed.
+  - `unicode-emoji-json` check confirmed 9 groups / 1,914 emojis.
+  - `apps/relay`: `bunx tsc --noEmit` — exit 0; `bunx expo export --platform web` — exit 0 (3,928 SSR / 3,859 client modules bundled); `bun run build --filter=relay` — exit 0 (no build script); `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` missing ESLint >= 8.57.0).
+  - `apps/relay-server`: `bun run lint --filter=relay-server` — exit 0 (2/2); `bun run build --filter=relay-server` — exit 0 (53 routes + Proxy); `bun --cwd apps/relay-server run typecheck` — exit 0.
+  - Live Docker deployment & E2E smoke test: rebuilt and restarted `api` and `web` (`relay-server_relay_avatars` volume created, containers healthy); verified `WEB_HEALTH=200`, `ME_AVATAR_UNAUTH=401`, `AVATAR_BAD=400`, `AVATAR_MISSING=404`, internal upload/fetch/delete round-trip on `/avatars`, and `GET /api/avatars/<file>` proxy returned `200` (synthetic smoke files deleted).
+
+[2026-12-25]
+- Request: Four chat UX improvements in `apps/relay`: (1) fix swipe-to-reply overriding normal scrolling and message viewing with smarter gesture detection, (2) always open chats at the latest message instead of the start, (3) load chat messages from latest to oldest progressively as the user scrolls, and (4) fix half-hidden/clipped emoji category filter tabs.
+- Actions:
+  - Scroll-first swipe-to-reply (`src/components/swipe-reply-row.tsx`): tightened activation (`activeOffsetX([28, 9999])`, `failOffsetY([-8, 8])`, `maxPointers(1)`), added `onTouchesDown`/`onTouchesMove` fail guards rejecting vertical/diagonal drags, left swipes, and touches during active scrolling/momentum via shared `isListScrolling`, added deliberate distance/flick checks (`58px` or `40px + 380px/s`), and bypassed `<GestureDetector>` completely when disabled.
+  - Latest-first DB paging (`src/db/{schema.ts,database.ts,database.web.ts}`): added `getMessagesPage(conversationId, { limit, beforeCreatedAt, beforeSeq })` returning newest → oldest rows with `createdAt` + `CAST(seq AS INTEGER)` descending tie-breaking and `hasMore`.
+  - Inverted chat & intelligent pagination (`src/app/chat/[id].tsx`): switched `FlatList` to `inverted` with `messages` ordered newest → oldest (opens instantly at the latest message), added `loadInitial()` (instant local 40-msg paint + server head sync), `loadLocalAndRemote()` (delta head merge preserving scrolled-back history + unseen incoming badge on the ↓ jump pill when scrolled up), `loadOlderMessages()` (expands local cache first then fetches `beforeSeq` pages from server with loading indicator & beginning-of-chat pill), fixed `dateSeparator` comparison to `index + 1` (older item), reversed `mediaPreviewItems` to stay chronological, wired `isListScrolling` shared value into `SwipeReplyRow`, rendered a plain `<View>` instead of a disabled `<Pressable>` when not in selection mode, bumped composer emoji tray height to `304`, and constrained `quickRxnBar` height (`flexGrow: 0, flexShrink: 0, height: 50`).
+  - Unclipped emoji tabs (`src/components/emoji-picker.tsx`): wrapped horizontal category `<ScrollView>` in a fixed non-shrinking `catBarWrap` (`height: 44, flexGrow: 0, flexShrink: 0`), gave chips `38×36` sizing with `fontSize: 19, lineHeight: 24`, added `nestedScrollEnabled` on both scroll views, and added `flex: 1, minHeight: 0` on the grid `FlatList`.
+  - Updated `docs.md` in `apps/relay/src/{db,components,app}`.
+- Verified:
+  - Fixed `ListFooterComponent` `null` → `undefined` TS typing in `src/app/chat/[id].tsx`.
+  - `apps/relay` `bunx tsc --noEmit` — exit 0.
+  - `database.web.ts` `getMessagesPage()` tie-break pagination unit test (95 messages, duplicate timestamps) — passed (`PAGING_TEST_OK { p1: 40, p2: 40, p3: 15, first: "m94", last: "m0" }`).
+  - `bun run build --filter=relay` — exit 0 (no build script in `apps/relay/package.json`); `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0).
+  - Expo web bundle verification (`bunx expo export --platform web`) running.
+  - Expo web bundle check passed (`3,928` SSR / `3,859` client modules bundled, exit 0).
+
+[2026-12-25]
+- Request: Fix chat scrolling freeze caused by swipe-to-reply in `apps/relay` and improve gesture intelligence.
+- Root cause: `src/components/swipe-reply-row.tsx` previously passed `activeOffsetX([28, 9999])` (a positive start bound `> 0`) to RNGH. In `react-native-gesture-handler@3.3.0`, `activeOffsetX` defines the *inactive* dead-zone (`[start <= 0, end >= 0]`), so `x = 0` was immediately outside `[28, 9999]` and activated the pan handler on every single touch, freezing `FlatList` scrolling. It also used legacy `Gesture.Pan()` + manual `onTouchesDown`/`onTouchesMove` `stateManager.fail()` inside an uncoordinated `react-native` `FlatList`.
+- Actions:
+  - Rewrote `apps/relay/src/components/swipe-reply-row.tsx` using native RNGH v3 `usePanGesture` + `GestureDetector` + `scheduleOnRN` (`react-native-worklets`) with valid offsets (`activeOffsetX: 22` → `activeOffsetXEnd = 22`, `failOffsetX: -10` → `failOffsetXStart = -10`, `failOffsetY: [-8, 8]`), `maxPointers: 1`, `touchAction: 'pan-y'` (so mobile web keeps native vertical scrolling), `cancelsTouchesInView: true`, `shouldCancelWhenOutside: false`, removed manual `onTouchesDown`/`onTouchesMove` hacks, kept UI-thread `isListScrolling` momentum guard + diagonal pull-back + flick/threshold detection, and memoized stable refs.
+  - Updated `apps/relay/src/app/chat/[id].tsx` to import `FlatList` from `'react-native-gesture-handler'` (native RNGH v3 scroll coordination), guarded `setShowScrollBottom` against redundant per-frame state updates, and made `isListScrolling` reset velocity-aware (`90ms` stationary / `220ms` coasting / immediate on `onMomentumScrollEnd`).
+  - Updated `apps/relay/src/components/docs.md` and `apps/relay/src/app/docs.md`.
+- Verified:
+  - Audited `apps/relay/src` for any other invalid `activeOffset*`/`failOffset*` arrays (none found).
+  - `apps/relay` `bunx tsc --noEmit` — exit 0.
+  - Offset mapping check — `OFFSETS_OK { activeOffsetX: { end: 22 }, failOffsetX: { start: -10 }, failOffsetY: { start: -8, end: 8 } }`.
+  - `bun run build --filter=relay` — exit 0 (no build script); `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0).
+  - Expo web bundle verification (`bunx expo export --platform web`) running.
+  - Expo web bundle check passed (`3,928` SSR / `3,859` client modules bundled, exit 0).

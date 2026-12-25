@@ -11,7 +11,7 @@ import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
 
 export function IncomingCallOverlay() {
-  const { activeCall, sendCallSignal, clearActiveCall } = useRelay();
+  const { activeCall, users, sendCallSignal, clearActiveCall } = useRelay();
   const { palette } = useRelayTheme();
   const insets = useSafeAreaInsets();
 
@@ -19,13 +19,24 @@ export function IncomingCallOverlay() {
     return null;
   }
 
+  const peerImage =
+    activeCall.peerImage ||
+    users.find((u) => u.id === activeCall.peerUserId)?.image ||
+    null;
+
   return (
     <Animated.View
       entering={FadeInUp.springify().damping(18)}
       exiting={FadeOutUp.duration(180)}
       style={[styles.wrap, { top: Math.max(insets.top + 10, 18) }]}>
       <GlassSurface variant="deep" borderRadius={Radii.xxl} contentStyle={styles.card}>
-        <RelayAvatar name={activeCall.peerName} seed={activeCall.peerUserId} size={46} online />
+        <RelayAvatar
+          name={activeCall.peerName}
+          image={peerImage}
+          seed={activeCall.peerUserId}
+          size={46}
+          online
+        />
         <View style={styles.meta}>
           <Text numberOfLines={1} style={[styles.name, { color: palette.text }]}>
             {activeCall.peerName}
@@ -85,6 +96,7 @@ const styles = StyleSheet.create({
   },
   name: {
     fontSize: 15,
+    lineHeight: 20,
     fontWeight: '800',
   },
   kindRow: {
@@ -94,6 +106,7 @@ const styles = StyleSheet.create({
   },
   sub: {
     fontSize: 12,
+    lineHeight: 16,
   },
   buttons: {
     flexDirection: 'row',

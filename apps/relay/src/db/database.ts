@@ -325,6 +325,50 @@ export const relayDb: RelayDatabaseAdapter = {
     return rows.reverse().map(rowToMessage);
   },
 
+  async getMessagesPage(conversationId, options = {}) {
+    const db = await getDb();
+    const limit = Math.max(1, Math.min(200, options.limit ?? 40));
+    const fetchLimit = limit + 1;
+    const nowIso = new Date().toISOString();
+    const beforeCreatedAt = options.beforeCreatedAt;
+
+    const rows = beforeCreatedAt
+      ? await db.getAllAsync<MessageRow>(
+          `SELECT * FROM messages
+           WHERE conversation_id = ? AND deleted_for_me = 0
+             AND (expires_at IS NULL OR expires_at > ?)
+             AND (
+               created_at < ?
+               OR (created_at = ? AND CAST(seq AS INTEGER) < CAST(? AS INTEGER))
+             )
+           ORDER BY created_at DESC, CAST(seq AS INTEGER) DESC
+           LIMIT ?`,
+          conversationId,
+          nowIso,
+          beforeCreatedAt,
+          beforeCreatedAt,
+          options.beforeSeq ?? '0',
+          fetchLimit
+        )
+      : await db.getAllAsync<MessageRow>(
+          `SELECT * FROM messages
+           WHERE conversation_id = ? AND deleted_for_me = 0
+             AND (expires_at IS NULL OR expires_at > ?)
+           ORDER BY created_at DESC, CAST(seq AS INTEGER) DESC
+           LIMIT ?`,
+          conversationId,
+          nowIso,
+          fetchLimit
+        );
+
+    const hasMore = rows.length > limit;
+    const sliced = hasMore ? rows.slice(0, limit) : rows;
+    return {
+      messages: sliced.map(rowToMessage),
+      hasMore,
+    };
+  },
+
   async markMessageStarred(messageId, starred) {
     await runSerializedWrite(async (db) => {
       await db.runAsync('UPDATE messages SET starred = ? WHERE id = ?', starred ? 1 : 0, messageId);
@@ -334,6 +378,15 @@ export const relayDb: RelayDatabaseAdapter = {
   async markMessageDeletedForMe(messageId) {
     await runSerializedWrite(async (db) => {
       await db.runAsync('UPDATE messages SET deleted_for_me = 1 WHERE id = ?', messageId);
+    });
+  },
+
+  async markMessagesDeletedForMe(messageIds) {
+    if (messageIds.length === 0) return;
+    await runSerializedTransaction(async (db) => {
+      for (const messageId of messageIds) {
+        await db.runAsync('UPDATE messages SET deleted_for_me = 1 WHERE id = ?', messageId);
+      }
     });
   },
 
@@ -453,6 +506,12 @@ export const relayDb: RelayDatabaseAdapter = {
       expiresAt: r.expires_at,
       createdAt: r.created_at,
     }));
+  },
+
+  async markStatusViewed(statusId) {
+    await runSerializedWrite(async (db) => {
+      await db.runAsync('UPDATE status_updates SET viewed = 1 WHERE id = ?', statusId);
+    });
   },
 
   async upsertCalls(items) {

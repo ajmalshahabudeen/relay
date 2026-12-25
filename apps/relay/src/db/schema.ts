@@ -130,8 +130,13 @@ export type RelayDatabaseAdapter = {
   updateDraft: (conversationId: string, draft: string) => Promise<void>;
   upsertMessages: (items: import('@/types/relay').ChatMessage[]) => Promise<void>;
   getMessages: (conversationId: string, limit?: number) => Promise<import('@/types/relay').ChatMessage[]>;
+  getMessagesPage: (
+    conversationId: string,
+    options?: { limit?: number; beforeCreatedAt?: string; beforeSeq?: string }
+  ) => Promise<{ messages: import('@/types/relay').ChatMessage[]; hasMore: boolean }>;
   markMessageStarred: (messageId: string, starred: boolean) => Promise<void>;
   markMessageDeletedForMe: (messageId: string) => Promise<void>;
+  markMessagesDeletedForMe: (messageIds: string[]) => Promise<void>;
   markMessageViewed: (messageId: string) => Promise<void>;
   searchMessages: (query: string, starredOnly?: boolean) => Promise<import('@/types/relay').ChatMessage[]>;
   enqueueOutbox: (messageId: string, conversationId: string, payloadJson: string) => Promise<void>;
@@ -139,6 +144,7 @@ export type RelayDatabaseAdapter = {
   listOutbox: () => Promise<{ messageId: string; conversationId: string; payloadJson: string; attempts: number }[]>;
   upsertStatuses: (items: import('@/types/relay').StatusItem[]) => Promise<void>;
   listStatuses: () => Promise<import('@/types/relay').StatusItem[]>;
+  markStatusViewed: (statusId: string) => Promise<void>;
   upsertCalls: (items: import('@/types/relay').CallItem[]) => Promise<void>;
   listCalls: () => Promise<import('@/types/relay').CallItem[]>;
   estimateStats: () => Promise<{ messages: number; conversations: number; outbox: number }>;

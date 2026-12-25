@@ -216,3 +216,27 @@ export function setAppLockedFlag(locked: boolean): void {
 export function isAppCurrentlyLocked(): boolean {
   return appLockedFlag;
 }
+
+// Suppression guard for OS pickers/cameras/document browsers/share sheets so
+// transient background transitions while choosing a file do not re-lock Relay.
+let lockSuppressionDepth = 0;
+let lastLockSuppressionEndAt = 0;
+
+export function isAppLockSuppressed(): boolean {
+  return lockSuppressionDepth > 0 || Date.now() - lastLockSuppressionEndAt < 1400;
+}
+
+export async function withAppLockSuppressed<T>(task: () => Promise<T>): Promise<T> {
+  lockSuppressionDepth += 1;
+  try {
+    return await task();
+  } finally {
+    lastLockSuppressionEndAt = Date.now();
+    // Hold suppression briefly after the OS activity closes so Android/iOS
+    // resume events fire cleanly without showing the lock screen or veil.
+    setTimeout(() => {
+      lockSuppressionDepth = Math.max(0, lockSuppressionDepth - 1);
+      lastLockSuppressionEndAt = Date.now();
+    }, 1200);
+  }
+}

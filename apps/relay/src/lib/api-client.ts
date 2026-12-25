@@ -155,3 +155,109 @@ export function getWsUrlCandidates(
 export function deriveWsBaseUrl(serverUrl: string, wsPort = 38491, override?: string | null): string {
   return getWsUrlCandidates(serverUrl, wsPort, override)[0] ?? '';
 }
+
+export function resolveAvatarUrl(
+  serverUrl: string | null | undefined,
+  image: string | null | undefined
+): string | null {
+  const raw = (image ?? '').trim();
+  if (!raw) return null;
+  if (
+    raw.startsWith('http://') ||
+    raw.startsWith('https://') ||
+    raw.startsWith('file://') ||
+    raw.startsWith('content://') ||
+    raw.startsWith('data:') ||
+    raw.startsWith('blob:')
+  ) {
+    return raw;
+  }
+  if (!serverUrl) return null;
+  const base = normalizeServerUrl(serverUrl);
+  if (!base) return null;
+  return `${base}${raw.startsWith('/') ? raw : `/${raw}`}`;
+}
+
+export async function relayUploadAvatar<T = unknown>(
+  serverUrl: string,
+  token: string,
+  asset: { uri: string; fileName?: string | null; mimeType?: string | null }
+): Promise<ApiResult<T>> {
+  const base = normalizeServerUrl(serverUrl);
+  if (!base) {
+    return { ok: false, status: 0, error: 'Server address is not configured.' };
+  }
+
+  const url = `${base}/api/client/me/avatar`;
+  const mimeType = asset.mimeType || 'image/jpeg';
+  const ext = mimeType.includes('png')
+    ? 'png'
+    : mimeType.includes('webp')
+      ? 'webp'
+      : mimeType.includes('gif')
+        ? 'gif'
+        : 'jpg';
+  const fileName = asset.fileName || `avatar-${Date.now()}.${ext}`;
+
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'x-relay-client': 'mobile',
+    Authorization: `Bearer ${token}`,
+  };
+  if (Platform.OS !== 'web') {
+    headers['expo-origin'] = 'relay://';
+  }
+
+  const form = new FormData();
+  try {
+    if (Platform.OS === 'web') {
+      const localRes = await fetch(asset.uri);
+      const blob = await localRes.blob();
+      form.append('file', blob, fileName);
+    } else {
+      form.append('file', {
+        uri: asset.uri,
+        name: fileName,
+        type: mimeType,
+      } as unknown as Blob);
+    }
+
+    const response = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: form,
+      credentials: Platform.OS === 'web' ? 'include' : 'omit',
+    });
+
+    const text = await response.text();
+    let parsed: unknown = null;
+    if (text) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = text;
+      }
+    }
+
+    if (!response.ok) {
+      const message =
+        typeof parsed === 'object' && parsed !== null
+          ? String(
+              (parsed as { error?: unknown; message?: unknown; detail?: unknown }).error ||
+                (parsed as { error?: unknown; message?: unknown; detail?: unknown }).message ||
+                (parsed as { error?: unknown; message?: unknown; detail?: unknown }).detail ||
+                `Upload failed (${response.status})`
+            )
+          : String(parsed || `Upload failed (${response.status})`);
+      return { ok: false, status: response.status, error: message };
+    }
+
+    return { ok: true, status: response.status, data: parsed as T };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      error: 'Unable to upload profile photo right now.',
+    };
+  }
+}

@@ -9,6 +9,7 @@ volumes:
   relay_redis_data:
   relay_backups:
   relay_spool:
+  relay_avatars:
 
 services:
   postgres:
@@ -128,12 +129,14 @@ services:
       APNS_USE_SANDBOX: ${APNS_USE_SANDBOX:-false}
       EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
       SPOOL_DIR: /spool
+      AVATARS_DIR: /avatars
       FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
       CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-900}
       SPOOL_MAX_FILE_BYTES: ${SPOOL_MAX_FILE_BYTES:-2147483648}
     volumes:
       - relay_backups:/backups
       - relay_spool:/spool
+      - relay_avatars:/avatars
     ports:
       - "${FASTAPI_PORT:-38491}:38491"
     healthcheck:

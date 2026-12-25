@@ -2,10 +2,13 @@ import asyncio
 import hmac
 import json
 import logging
+import os
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Literal
 
 import psycopg
@@ -1466,3 +1469,140 @@ async def push_dispatch(body: PushDispatchRequest, background_tasks: BackgroundT
         logger.warning("Push queue unavailable; falling back to inline background dispatch: %s", exc)
         background_tasks.add_task(dispatch_push_notification, payload)
         return {"ok": True, "queued": False, "fallback": "background_task"}
+
+
+# ---------------------------------------------------------------------------
+# User Profile Photo Storage (Docker volume /avatars, X-Ops-Token protected)
+# ---------------------------------------------------------------------------
+
+_AVATAR_USER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
+_AVATAR_FILENAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,160}\.(jpg|png|webp|gif)$")
+_AVATAR_MIME_BY_EXT = {
+    "jpg": "image/jpeg",
+    "png": "image/png",
+    "webp": "image/webp",
+    "gif": "image/gif",
+}
+
+
+def _avatars_root() -> Path:
+    root = Path(settings.avatars_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _sniff_image_ext(header: bytes) -> str | None:
+    if len(header) >= 3 and header[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if len(header) >= 8 and header[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if len(header) >= 12 and header[:4] == b"RIFF" and header[8:12] == b"WEBP":
+        return "webp"
+    if len(header) >= 6 and header[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+    return None
+
+
+def _remove_user_avatars(root: Path, user_id: str) -> int:
+    removed = 0
+    prefix = f"{user_id}-"
+    for entry in root.iterdir():
+        if not entry.is_file():
+            continue
+        if entry.name.startswith(prefix) and not entry.name.endswith(".part"):
+            try:
+                entry.unlink(missing_ok=True)
+                removed += 1
+            except OSError:
+                logger.warning("Failed removing old avatar %s", entry.name)
+    return removed
+
+
+@app.post("/internal/avatars/{user_id}", dependencies=[Depends(require_ops_token)])
+async def upload_user_avatar(user_id: str, request: Request) -> dict[str, Any]:
+    if not _AVATAR_USER_ID_RE.fullmatch(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user ID format.")
+
+    max_bytes = max(64 * 1024, int(settings.avatar_max_bytes))
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Profile photo exceeds {max_bytes // (1024 * 1024)} MB limit.",
+            )
+        chunks.append(chunk)
+
+    data = b"".join(chunks)
+    if total < 16:
+        raise HTTPException(status_code=400, detail="Uploaded image is empty or invalid.")
+
+    ext = _sniff_image_ext(data[:16])
+    if not ext:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported image format. Upload JPEG, PNG, WebP, or GIF.",
+        )
+
+    root = _avatars_root()
+    suffix = uuid.uuid4().hex[:12]
+    filename = f"{user_id}-{suffix}.{ext}"
+    tmp_path = root / f".{filename}.part"
+    final_path = root / filename
+
+    try:
+        def _persist() -> None:
+            tmp_path.write_bytes(data)
+            _remove_user_avatars(root, user_id)
+            os.replace(tmp_path, final_path)
+
+        await asyncio.to_thread(_persist)
+    except Exception as exc:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        logger.exception("Failed saving avatar for %s: %s", user_id, exc)
+        raise HTTPException(status_code=500, detail="Failed saving profile photo.") from exc
+
+    return {
+        "ok": True,
+        "filename": filename,
+        "sizeBytes": total,
+        "contentType": _AVATAR_MIME_BY_EXT[ext],
+    }
+
+
+@app.get("/internal/avatars/{filename}", dependencies=[Depends(require_ops_token)])
+async def fetch_user_avatar(filename: str):
+    if not _AVATAR_FILENAME_RE.fullmatch(filename):
+        raise HTTPException(status_code=400, detail="Invalid avatar filename.")
+
+    root = _avatars_root().resolve()
+    target = (root / filename).resolve()
+    if target.parent != root or not target.is_file():
+        raise HTTPException(status_code=404, detail="Profile photo not found.")
+
+    ext = filename.rsplit(".", 1)[-1].lower()
+    return FileResponse(
+        path=str(target),
+        media_type=_AVATAR_MIME_BY_EXT.get(ext, "application/octet-stream"),
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@app.delete("/internal/avatars/{user_id}", dependencies=[Depends(require_ops_token)])
+async def delete_user_avatar(user_id: str) -> dict[str, Any]:
+    if not _AVATAR_USER_ID_RE.fullmatch(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user ID format.")
+
+    root = _avatars_root()
+    removed = await asyncio.to_thread(_remove_user_avatars, root, user_id)
+    return {"ok": True, "deleted": removed}

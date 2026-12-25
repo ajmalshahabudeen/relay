@@ -9,7 +9,7 @@ Expo SDK 58 (React Native 0.88 / Expo Router) WhatsApp-like private messenger cl
 - `logo.png` — Source 2000×2000 RGBA Relay brand logo.
 - `specs.txt` — Product requirements specification for the private messenger.
 - `todo-file.md` — Recommended next steps, encryption/E2EE hardening roadmap, WebRTC/dev-build items, and acceptance test checklist for after testing. Created on 2026-12-25.
-- `package.json` — App dependencies (installed via `bunx @expo/agent-cli install` for SDK 58 / Expo Go compatibility; includes `expo-build-properties@~58.0.12`, `expo-sharing@~58.0.25`, `expo-application@~58.1.2`, `expo-intent-launcher@~58.0.3`, `expo-local-authentication@~58.0.3`, and `expo-notifications@~58.1.12`). Updated on 2026-12-25.
+- `package.json` — App dependencies (installed via `bunx @expo/agent-cli install` / `bun add` for SDK 58 / Expo Go compatibility; includes `expo-build-properties@~58.0.12`, `expo-sharing@~58.0.25`, `expo-application@~58.1.2`, `expo-intent-launcher@~58.0.3`, `expo-local-authentication@~58.0.3`, `expo-notifications@~58.1.12`, `expo-video@~58.0.14`, and `unicode-emoji-json@0.9.0`). Updated on 2026-12-25.
 - `tsconfig.json` — TypeScript configuration extending `expo/tsconfig.base`.
 - `AGENTS.md` / `README.md` / `LICENSE` / `.gitignore` / `scripts/reset-project.js` — Starter and Expo CLI files.
 

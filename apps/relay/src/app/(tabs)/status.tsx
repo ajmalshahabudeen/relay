@@ -1,7 +1,6 @@
 import { BlurTargetView } from 'expo-blur';
 import { Plus, Send, X } from 'lucide-react-native';
-import type { ComponentRef } from 'react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -15,21 +14,19 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RelayAvatar } from '@/components/avatar';
-import { GlassSurface } from '@/components/glass-surface';
+import { StatusViewerModal } from '@/components/status-viewer-modal';
 import { BottomTabInset, Brand, Radii } from '@/constants/theme';
 import { formatConversationTime } from '@/lib/format';
 import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
-import type { StatusItem } from '@/types/relay';
 
 const BG_SWATCHES = ['#0E0F13', '#19260B', '#1C2C3A', '#3B1D36', '#2B1D14', '#13312A'];
 
 export default function StatusScreen() {
-  const { user, statuses, refreshStatuses, createStatus } = useRelay();
+  const { user, statuses, refreshStatuses, createStatus, markStatusViewed } = useRelay();
   const { palette } = useRelayTheme();
   const blurTargetRef = useRegisterTabBlurTarget('status');
-  const viewerBlurRef = useRef<ComponentRef<typeof View> | null>(null);
   const insets = useSafeAreaInsets();
 
   const [refreshing, setRefreshing] = useState(false);
@@ -38,7 +35,7 @@ export default function StatusScreen() {
   const [bgColor, setBgColor] = useState(BG_SWATCHES[1] ?? '#19260B');
   const [audience, setAudience] = useState<'contacts' | 'selected' | 'except'>('contacts');
   const [posting, setPosting] = useState(false);
-  const [viewing, setViewing] = useState<StatusItem | null>(null);
+  const [viewingIndex, setViewingIndex] = useState<number | null>(null);
 
   const handlePost = async () => {
     if (!draft.trim()) return;
@@ -113,19 +110,18 @@ export default function StatusScreen() {
           </View>
         ) : (
           <View style={styles.list}>
-            {statuses.map((s) => (
+            {statuses.map((s, idx) => (
               <Pressable
                 key={s.id}
-                onPress={() => setViewing(s)}
+                onPress={() => setViewingIndex(idx)}
                 style={[styles.statusRow, { backgroundColor: palette.card, borderColor: palette.border }]}>
-                <View style={styles.ring}>
-                  <RelayAvatar
-                    name={s.author?.name || 'User'}
-                    image={s.author?.image}
-                    seed={s.authorId}
-                    size={46}
-                  />
-                </View>
+                <RelayAvatar
+                  name={s.author?.name || 'User'}
+                  image={s.author?.image}
+                  seed={s.authorId}
+                  size={46}
+                  statusRing={s.viewed ? 'viewed' : 'unviewed'}
+                />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[styles.cardTitle, { color: palette.text }]}>
                     {s.authorId === user?.id ? 'You' : s.author?.name || 'Relay user'}
@@ -221,40 +217,14 @@ export default function StatusScreen() {
       </Modal>
 
       {/* Fullscreen viewer */}
-      <Modal visible={Boolean(viewing)} animationType="fade" onRequestClose={() => setViewing(null)}>
-        {viewing ? (
-          <View style={[styles.viewer, { backgroundColor: viewing.bgColor, paddingTop: Math.max(insets.top + 16, 28) }]}>
-            <BlurTargetView ref={viewerBlurRef} style={StyleSheet.absoluteFill}>
-              <View style={styles.viewerCenter}>
-                <Text style={styles.viewerText}>{viewing.text}</Text>
-              </View>
-            </BlurTargetView>
-            <Pressable onPress={() => setViewing(null)} style={{ flex: 1 }}>
-              <View style={styles.viewerBar}>
-                <View style={[styles.viewerProgress, { backgroundColor: Brand.lime }]} />
-              </View>
-              <View style={styles.viewerHead}>
-                <RelayAvatar name={viewing.author?.name || 'User'} seed={viewing.authorId} size={38} />
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.viewerAuthor}>
-                    {viewing.authorId === user?.id ? 'You' : viewing.author?.name || 'Relay user'}
-                  </Text>
-                  <Text style={styles.viewerTime}>
-                    {formatConversationTime(viewing.createdAt)} · {viewing.audience}
-                  </Text>
-                </View>
-                <GlassSurface
-                  variant="subtle"
-                  borderRadius={999}
-                  blurTarget={viewerBlurRef}
-                  contentStyle={{ padding: 8 }}>
-                  <X size={18} color="#FFFFFF" />
-                </GlassSurface>
-              </View>
-            </Pressable>
-          </View>
-        ) : null}
-      </Modal>
+      <StatusViewerModal
+        visible={viewingIndex !== null}
+        items={statuses}
+        initialIndex={viewingIndex ?? 0}
+        currentUserId={user?.id}
+        onClose={() => setViewingIndex(null)}
+        onViewStatus={(sid) => void markStatusViewed(sid)}
+      />
     </View>
   );
 }

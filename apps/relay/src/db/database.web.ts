@@ -116,6 +116,59 @@ export const relayDb: RelayDatabaseAdapter = {
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
       .slice(-limit);
   },
+  async getMessagesPage(conversationId, options = {}) {
+    const now = new Date().toISOString();
+    const limit = Math.max(1, Math.min(200, options.limit ?? 40));
+    const beforeMs = options.beforeCreatedAt
+      ? new Date(options.beforeCreatedAt).getTime()
+      : null;
+    let beforeSeq = BigInt(0);
+    if (options.beforeSeq) {
+      try {
+        beforeSeq = BigInt(options.beforeSeq);
+      } catch {
+        beforeSeq = BigInt(0);
+      }
+    }
+
+    const sorted = Object.values(readState().messages)
+      .filter((m) => {
+        if (m.conversationId !== conversationId) return false;
+        if (m.deletedForMe) return false;
+        if (m.expiresAt && m.expiresAt <= now) return false;
+        if (beforeMs !== null) {
+          const msgMs = new Date(m.createdAt).getTime();
+          if (msgMs > beforeMs) return false;
+          if (msgMs === beforeMs) {
+            let msgSeq = BigInt(0);
+            try {
+              msgSeq = BigInt(m.seq || '0');
+            } catch {
+              msgSeq = BigInt(0);
+            }
+            if (msgSeq >= beforeSeq) return false;
+          }
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const diff = new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+        if (diff !== 0) return diff;
+        try {
+          const sb = BigInt(b.seq || '0');
+          const sa = BigInt(a.seq || '0');
+          return sb > sa ? 1 : sb < sa ? -1 : 0;
+        } catch {
+          return 0;
+        }
+      });
+
+    const hasMore = sorted.length > limit;
+    return {
+      messages: hasMore ? sorted.slice(0, limit) : sorted,
+      hasMore,
+    };
+  },
   async markMessageStarred(messageId, starred) {
     const s = readState();
     if (s.messages[messageId]) {
@@ -129,6 +182,16 @@ export const relayDb: RelayDatabaseAdapter = {
       s.messages[messageId].deletedForMe = true;
       writeState(s);
     }
+  },
+  async markMessagesDeletedForMe(messageIds) {
+    if (messageIds.length === 0) return;
+    const s = readState();
+    for (const messageId of messageIds) {
+      if (s.messages[messageId]) {
+        s.messages[messageId].deletedForMe = true;
+      }
+    }
+    writeState(s);
   },
   async markMessageViewed(messageId) {
     const s = readState();
@@ -182,6 +245,13 @@ export const relayDb: RelayDatabaseAdapter = {
     return Object.values(readState().statuses)
       .filter((st) => st.expiresAt > now)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  },
+  async markStatusViewed(statusId) {
+    const s = readState();
+    if (s.statuses[statusId]) {
+      s.statuses[statusId].viewed = true;
+      writeState(s);
+    }
   },
   async upsertCalls(items) {
     const s = readState();

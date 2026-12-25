@@ -11,7 +11,12 @@ import {
 import { AppState } from 'react-native';
 
 import { relayDb } from '@/db/database';
-import { extractAuthToken, getWsUrlCandidates, relayFetch } from '@/lib/api-client';
+import {
+  extractAuthToken,
+  getWsUrlCandidates,
+  relayFetch,
+  relayUploadAvatar,
+} from '@/lib/api-client';
 import { isAppCurrentlyLocked } from '@/lib/app-lock';
 import { generateClientId } from '@/lib/format';
 import { setHapticsEnabled } from '@/lib/haptics';
@@ -138,10 +143,17 @@ type RelayContextValue = {
     privacyReadReceipts?: boolean;
     privacyTyping?: boolean;
   }) => Promise<{ ok: true } | { ok: false; error: string }>;
+  uploadAvatar: (asset: {
+    uri: string;
+    fileName?: string | null;
+    mimeType?: string | null;
+  }) => Promise<{ ok: true; image: string } | { ok: false; error: string }>;
+  removeAvatar: () => Promise<{ ok: true } | { ok: false; error: string }>;
   refreshAll: () => Promise<void>;
   refreshUsers: () => Promise<void>;
   refreshConversations: () => Promise<void>;
   refreshStatuses: () => Promise<void>;
+  markStatusViewed: (statusId: string) => Promise<void>;
   refreshCalls: () => Promise<void>;
   refreshDevices: () => Promise<void>;
   revokeDevice: (sessionId: string) => Promise<void>;
@@ -556,6 +568,14 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       await relayDb.upsertStatuses(res.data.statuses);
       setStatuses(await relayDb.listStatuses());
     }
+  }, []);
+
+  const markStatusViewed = useCallback(async (statusId: string) => {
+    if (!statusId) return;
+    setStatuses((prev) =>
+      prev.map((s) => (s.id === statusId ? { ...s, viewed: true } : s))
+    );
+    await relayDb.markStatusViewed(statusId);
   }, []);
 
   const refreshCalls = useCallback(async () => {
@@ -1071,6 +1091,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
                 callId,
                 peerUserId: fromUserId,
                 peerName: fromName,
+                peerImage: payload.peerImage ? String(payload.peerImage) : null,
                 conversationId: payload.conversationId ? String(payload.conversationId) : null,
                 kind: payload.kind === 'video' ? 'video' : 'voice',
                 direction: 'incoming',
@@ -1192,6 +1213,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         callId: generateClientId('cal'),
         peerUserId: peer.id,
         peerName: peer.name || peer.displayUsername,
+        peerImage: peer.image ?? null,
         conversationId: conversationId ?? null,
         kind,
         direction: 'outgoing',
@@ -1201,6 +1223,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       sendCallSignal(peer.id, call.callId, 'invite', {
         kind,
         conversationId: conversationId ?? null,
+        peerImage: userRef.current?.image ?? null,
       });
       return call;
     },
@@ -1374,6 +1397,51 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     setUser(res.data.user);
     return { ok: true };
   }, []);
+
+  const uploadAvatar = useCallback<RelayContextValue['uploadAvatar']>(
+    async (asset) => {
+      const url = serverUrlRef.current;
+      const tok = tokenRef.current;
+      if (!url || !tok) return { ok: false, error: 'Not signed in.' };
+      const res = await relayUploadAvatar<{ ok: boolean; image: string; user: RelayUser }>(
+        url,
+        tok,
+        asset
+      );
+      if (!res.ok || !res.data.image) {
+        return { ok: false, error: res.ok ? 'Unable to upload profile photo.' : res.error };
+      }
+      if (res.data.user) {
+        setUser(res.data.user);
+      } else {
+        setUser((prev) => (prev ? { ...prev, image: res.data.image } : prev));
+      }
+      void refreshUsers();
+      void refreshConversations();
+      return { ok: true, image: res.data.image };
+    },
+    [refreshConversations, refreshUsers]
+  );
+
+  const removeAvatar = useCallback<RelayContextValue['removeAvatar']>(async () => {
+    const url = serverUrlRef.current;
+    const tok = tokenRef.current;
+    if (!url || !tok) return { ok: false, error: 'Not signed in.' };
+    const res = await relayFetch<{ ok: boolean; image: null; user: RelayUser }>(
+      url,
+      '/api/client/me/avatar',
+      { method: 'DELETE', token: tok }
+    );
+    if (!res.ok) return { ok: false, error: res.error };
+    if (res.data.user) {
+      setUser(res.data.user);
+    } else {
+      setUser((prev) => (prev ? { ...prev, image: null } : prev));
+    }
+    void refreshUsers();
+    void refreshConversations();
+    return { ok: true };
+  }, [refreshConversations, refreshUsers]);
 
   const revokeDevice = useCallback(
     async (sid: string) => {
@@ -1717,10 +1785,13 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       updateProfile,
+      uploadAvatar,
+      removeAvatar,
       refreshAll,
       refreshUsers,
       refreshConversations,
       refreshStatuses,
+      markStatusViewed,
       refreshCalls,
       refreshDevices,
       revokeDevice,
@@ -1759,6 +1830,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       login,
       logout,
       manageGroupMember,
+      markStatusViewed,
       onlineUserIds,
       pingWsNow,
       prefs,
@@ -1772,6 +1844,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       refreshStatuses,
       refreshUsers,
       register,
+      removeAvatar,
       revokeDevice,
       sendCallSignal,
       sendMessage,
@@ -1790,6 +1863,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       updateConversation,
       updatePrefs,
       updateProfile,
+      uploadAvatar,
       user,
       users,
       votePoll,

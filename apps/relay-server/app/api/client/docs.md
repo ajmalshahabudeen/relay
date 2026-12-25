@@ -7,6 +7,8 @@ Authenticated REST endpoints consumed by the `apps/relay` private messenger clie
 - `check-availability/route.ts` — `GET` registration availability check (`?username=...` / `?email=...`) returning boolean `{ usernameAvailable, emailAvailable }` flags only (no account details exposed). Created on 2026-12-25.
 - `ws-ticket/route.ts` — `GET` single-use FastAPI WebSocket ticket + dynamic `wsPort` for any active client user.
 - `me/route.ts` — `GET` / `PATCH` own profile (`name`, `age`, `bio`, `image`) and privacy preferences (`privacyLastSeen`, `privacyReadReceipts`, `privacyTyping`).
+- `me/avatar/route.ts` — `POST` / `DELETE` user profile photo stored in the Docker `relay_avatars` volume via FastAPI `/internal/avatars/{user_id}` and persisted on `user.image` as `/api/avatars/{filename}`. Created on 2026-12-25.
+- `../avatars/[filename]/route.ts` — `GET` public/CORS-enabled immutable image proxy streaming validated avatar files from FastAPI `/internal/avatars/{filename}` for both `apps/relay` and `/dashboard/users`. Created on 2026-12-25.
 - `users/route.ts` — `GET` approved directory users with `isSelf` and `isBlocked` flags (no emails/secrets leaked).
 - `blocks/route.ts` & `blocks/[userId]/route.ts` — `GET` / `POST` / `DELETE` user blocks.
 - `devices/route.ts` & `devices/[sessionId]/route.ts` — `GET` / `DELETE` active device sessions (revoking a session also deactivates its `pushDevice` rows). Updated on 2026-12-25.

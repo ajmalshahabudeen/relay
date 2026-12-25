@@ -1,16 +1,19 @@
 import { BlurTargetView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import * as Linking from 'expo-linking';
 import { router } from 'expo-router';
 import {
   Ban,
   Bell,
+  Camera,
   Check,
   ChevronRight,
   Copy,
   Database,
   Download,
+  Image as ImageIcon,
   Lock,
   LogOut,
   MonitorSmartphone,
@@ -46,12 +49,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RelayAvatar } from '@/components/avatar';
 import { useAppUpdate } from '@/components/app-update-overlay';
 import { BlurredOverlay } from '@/components/blurred-overlay';
+import { ChatWallpaperSheet } from '@/components/chat-wallpaper-sheet';
 import { GlassSurface } from '@/components/glass-surface';
+import { ProfilePhotoViewer } from '@/components/profile-photo-viewer';
 import { InviteMatrix } from '@/components/qr-matrix';
 import { SignalDiagnosticsOverlay, SignalPill } from '@/components/signal-pill';
 import { BottomTabInset, Brand, Fonts, Radii } from '@/constants/theme';
 import { relayDb } from '@/db/database';
-import { LOCK_TIMEOUT_OPTIONS } from '@/lib/app-lock';
+import { LOCK_TIMEOUT_OPTIONS, withAppLockSuppressed } from '@/lib/app-lock';
 import { buildUserInviteLink } from '@/lib/deep-link';
 import { hapticError, hapticSelection, hapticSuccess } from '@/lib/haptics';
 import {
@@ -60,11 +65,17 @@ import {
   sendTestPush,
 } from '@/lib/push-notifications';
 import { SECURE_KEYS, secureDelete, secureGet, secureSet } from '@/lib/secure-storage';
+import {
+  DEFAULT_WALLPAPER,
+  describeWallpaper,
+  getGlobalWallpaper,
+  setGlobalWallpaper,
+} from '@/lib/wallpaper';
 import { useAppLock } from '@/providers/app-lock-provider';
 import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
-import type { PrivacyLastSeen, ThemeMode } from '@/types/relay';
+import type { ChatWallpaperConfig, PrivacyLastSeen, ThemeMode } from '@/types/relay';
 
 export default function SettingsScreen() {
   const {
@@ -76,6 +87,8 @@ export default function SettingsScreen() {
     prefs,
     updatePrefs,
     updateProfile,
+    uploadAvatar,
+    removeAvatar,
     refreshDevices,
     revokeDevice,
     toggleBlockUser,
@@ -108,15 +121,80 @@ export default function SettingsScreen() {
   const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
   const [testingPush, setTestingPush] = useState(false);
   const [savingEndpoint, setSavingEndpoint] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const [photoViewerOpen, setPhotoViewerOpen] = useState(false);
+  const [wallpaperOpen, setWallpaperOpen] = useState(false);
+  const [globalWallpaper, setGlobalWallpaperState] =
+    useState<ChatWallpaperConfig>(DEFAULT_WALLPAPER);
 
   useEffect(() => {
     void relayDb.estimateStats().then(setStats);
+    void getGlobalWallpaper().then(setGlobalWallpaperState);
     void getNotificationPermissionStatus().then(setNotifPermission);
     void secureGet(SECURE_KEYS.pushEndpoint).then((val) => {
       setSavedPushEndpoint(val);
       setPushEndpointDraft(val ?? '');
     });
   }, []);
+
+  const handlePickAvatar = async (useCamera: boolean) => {
+    setAvatarError(null);
+    const perm = await withAppLockSuppressed(() =>
+      useCamera
+        ? ImagePicker.requestCameraPermissionsAsync()
+        : ImagePicker.requestMediaLibraryPermissionsAsync()
+    );
+    if (!perm.granted) {
+      setAvatarError(
+        useCamera ? 'Allow camera access to take a photo.' : 'Allow photo access to choose a photo.'
+      );
+      return;
+    }
+    const result = await withAppLockSuppressed(() =>
+      useCamera
+        ? ImagePicker.launchCameraAsync({
+            mediaTypes: ['images'],
+            allowsEditing: true,
+            aspect: [1, 1],
+            quality: 0.85,
+          })
+        : ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            allowsEditing: true,
+            aspect: [1, 1],
+            quality: 0.85,
+          })
+    );
+    if (result.canceled || !result.assets[0]) return;
+    const asset = result.assets[0];
+    setAvatarBusy(true);
+    const uploaded = await uploadAvatar({
+      uri: asset.uri,
+      fileName: asset.fileName,
+      mimeType: asset.mimeType,
+    });
+    setAvatarBusy(false);
+    if (!uploaded.ok) {
+      hapticError();
+      setAvatarError(uploaded.error);
+      return;
+    }
+    hapticSuccess();
+  };
+
+  const handleRemoveAvatar = async () => {
+    setAvatarError(null);
+    setAvatarBusy(true);
+    const res = await removeAvatar();
+    setAvatarBusy(false);
+    if (!res.ok) {
+      hapticError();
+      setAvatarError(res.error);
+      return;
+    }
+    hapticSelection();
+  };
 
   const handleToggleAppLock = async (nextValue: boolean) => {
     setLockMessage(null);
@@ -263,10 +341,18 @@ export default function SettingsScreen() {
             setEditName(user?.name ?? '');
             setEditAge(user?.age ? String(user.age) : '');
             setEditBio(user?.bio ?? '');
+            setAvatarError(null);
             setProfileOpen(true);
           }}
           style={[styles.card, styles.profileCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-          <RelayAvatar name={user?.name} image={user?.image} seed={user?.id} size={58} online />
+          <RelayAvatar
+            name={user?.name}
+            image={user?.image}
+            seed={user?.id}
+            size={58}
+            online
+            onPress={() => setPhotoViewerOpen(true)}
+          />
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[styles.profileName, { color: palette.text }]}>
               {user?.name || 'Relay user'}
@@ -339,6 +425,21 @@ export default function SettingsScreen() {
               );
             })}
           </View>
+
+          <Pressable
+            onPress={() => setWallpaperOpen(true)}
+            style={[styles.navRow, { paddingTop: 6 }]}>
+            <View style={[styles.navLeft, { flex: 1 }]}>
+              <ImageIcon size={18} color={palette.accentText} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>Chat wallpaper</Text>
+                <Text numberOfLines={1} style={[styles.cardSub, { color: palette.textSecondary }]}>
+                  {describeWallpaper(globalWallpaper)} · Stored on device
+                </Text>
+              </View>
+            </View>
+            <ChevronRight size={16} color={palette.textMuted} />
+          </Pressable>
         </View>
 
         {/* SERVER & NETWORK */}
@@ -463,7 +564,11 @@ export default function SettingsScreen() {
               <Text style={[styles.cardSub, { color: palette.textSecondary, flex: 1 }]}>
                 Add a PIN, pattern, passcode, or biometric lock on your device to enable App lock.
               </Text>
-              <Pressable onPress={() => void Linking.openSettings().catch(() => {})} hitSlop={8}>
+              <Pressable
+                onPress={() =>
+                  void withAppLockSuppressed(() => Linking.openSettings().catch(() => {}))
+                }
+                hitSlop={8}>
                 <Text style={{ fontSize: 12, fontWeight: '800', color: palette.accentText }}>
                   Settings
                 </Text>
@@ -560,7 +665,11 @@ export default function SettingsScreen() {
               <Text style={[styles.cardSub, { color: palette.textSecondary, flex: 1 }]}>
                 Allow notifications in device settings to see alerts in the tray.
               </Text>
-              <Pressable onPress={() => void Linking.openSettings().catch(() => {})} hitSlop={8}>
+              <Pressable
+                onPress={() =>
+                  void withAppLockSuppressed(() => Linking.openSettings().catch(() => {}))
+                }
+                hitSlop={8}>
                 <Text style={{ fontSize: 12, fontWeight: '800', color: palette.accentText }}>
                   Open
                 </Text>
@@ -857,6 +966,79 @@ export default function SettingsScreen() {
               <X size={18} color={palette.textSecondary} />
             </Pressable>
           </View>
+
+          <View style={styles.avatarEditSection}>
+            <RelayAvatar
+              name={user?.name}
+              image={user?.image}
+              seed={user?.id}
+              size={78}
+              onPress={() => setPhotoViewerOpen(true)}
+            />
+            <View style={{ flex: 1, gap: 8 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                <Pressable
+                  disabled={avatarBusy}
+                  onPress={() => void handlePickAvatar(false)}
+                  style={[
+                    styles.pillBtn,
+                    {
+                      backgroundColor: Brand.lime,
+                      borderColor: Brand.lime,
+                      opacity: avatarBusy ? 0.65 : 1,
+                    },
+                  ]}>
+                  {avatarBusy ? (
+                    <ActivityIndicator size="small" color={Brand.limeInk} />
+                  ) : (
+                    <ImageIcon size={13} color={Brand.limeInk} />
+                  )}
+                  <Text style={[styles.pillBtnText, { color: Brand.limeInk }]}>
+                    {user?.image ? 'Change' : 'Add photo'}
+                  </Text>
+                </Pressable>
+                {Platform.OS !== 'web' ? (
+                  <Pressable
+                    disabled={avatarBusy}
+                    onPress={() => void handlePickAvatar(true)}
+                    style={[
+                      styles.pillBtn,
+                      {
+                        backgroundColor: palette.backgroundElement,
+                        borderColor: palette.borderStrong,
+                        opacity: avatarBusy ? 0.65 : 1,
+                      },
+                    ]}>
+                    <Camera size={13} color={palette.text} />
+                    <Text style={[styles.pillBtnText, { color: palette.text }]}>Camera</Text>
+                  </Pressable>
+                ) : null}
+                {user?.image ? (
+                  <Pressable
+                    disabled={avatarBusy}
+                    onPress={() => void handleRemoveAvatar()}
+                    style={[
+                      styles.pillBtn,
+                      {
+                        backgroundColor: palette.dangerSoft,
+                        borderColor: palette.dangerBorder,
+                        opacity: avatarBusy ? 0.65 : 1,
+                      },
+                    ]}>
+                    <Trash2 size={13} color={palette.danger} />
+                    <Text style={[styles.pillBtnText, { color: palette.danger }]}>Remove</Text>
+                  </Pressable>
+                ) : null}
+              </View>
+              <Text style={[styles.cardSub, { color: palette.textMuted }]}>
+                Saved securely on your server
+              </Text>
+            </View>
+          </View>
+          {avatarError ? (
+            <Text style={[styles.cardSub, { color: palette.danger }]}>{avatarError}</Text>
+          ) : null}
+
           <TextInput
             value={editName}
             onChangeText={setEditName}
@@ -924,9 +1106,11 @@ export default function SettingsScreen() {
           </Pressable>
           <Pressable
             onPress={() => {
-              void Share.share({
-                message: `Message me on Relay: ${inviteCode}`,
-              }).catch(() => {});
+              void withAppLockSuppressed(() =>
+                Share.share({
+                  message: `Message me on Relay: ${inviteCode}`,
+                }).catch(() => {})
+              );
             }}
             style={[
               styles.saveBtn,
@@ -1075,6 +1259,28 @@ export default function SettingsScreen() {
         blurTarget={blurTargetRef}
       />
 
+      <ChatWallpaperSheet
+        visible={wallpaperOpen}
+        onClose={() => setWallpaperOpen(false)}
+        scopeKey="global"
+        scopeLabel="All chats"
+        initialConfig={globalWallpaper}
+        onSave={async (cfg) => {
+          await setGlobalWallpaper(cfg);
+          setGlobalWallpaperState(cfg);
+        }}
+        blurTarget={blurTargetRef}
+      />
+
+      <ProfilePhotoViewer
+        visible={photoViewerOpen}
+        name={user?.name}
+        subtitle={user?.username ? `@${user.username}` : null}
+        image={user?.image}
+        seed={user?.id}
+        onClose={() => setPhotoViewerOpen(false)}
+      />
+
       {/* Unused icon import safeguard */}
       <View style={{ display: 'none' }}>
         <Bell size={1} />
@@ -1110,6 +1316,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
+  },
+  avatarEditSection: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingVertical: 4,
   },
   profileName: {
     fontSize: 17,
