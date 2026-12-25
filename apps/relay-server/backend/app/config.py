@@ -56,6 +56,17 @@ class Settings(BaseSettings):
     realtime_channel: str = "relay:realtime"
     pg_notify_channel: str = "relay_events"
 
+    # Temporary Docker staging spool & intelligent storage retention settings
+    spool_dir: str = "/spool"
+    spool_max_file_bytes: int = 2 * 1024 * 1024 * 1024  # 2 GiB default safety cap per encrypted blob
+    spool_orphan_max_age_seconds: int = 7200  # 2 hours
+    file_inactivity_days: int = 60
+    cleanup_interval_seconds: int = 900  # 15 minutes
+    storage_upload_max_retries: int = 3
+    storage_circuit_failure_threshold: int = 3
+    storage_circuit_cooldown_seconds: int = 300
+    storage_parallel_workers: int = 4
+
     # Health monitor, automated backup, and self-healing recovery settings
     backup_dir: str = "/backups"
     backup_interval_seconds: int = 1800
@@ -69,7 +80,7 @@ class Settings(BaseSettings):
     auto_repair_cooldown_seconds: int = 300
     max_repairs_per_hour: int = 3
     required_db_tables: str = (
-        "user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider"
+        "user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile"
     )
 
     @property

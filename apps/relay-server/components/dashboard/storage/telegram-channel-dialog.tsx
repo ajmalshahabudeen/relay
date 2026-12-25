@@ -147,7 +147,7 @@ export function TelegramChannelDialog({
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
-      className="relay-glass-deep border border-white/14 bg-[#0a0a0c] sm:max-w-[480px]"
+      className="relay-glass-deep border border-white/14 bg-[#0a0a0c] sm:max-w-120"
     >
       <DialogHeader>
         <DialogTitle className="text-lg font-bold text-foreground">
@@ -234,7 +234,7 @@ export function TelegramChannelDialog({
                       onClick={() => {
                         void handleSelect(d);
                       }}
-                      className="flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/[0.03] px-3 py-2.5 text-start text-xs transition-colors hover:border-primary/40 hover:bg-white/[0.06]"
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-white/8 bg-white/3 px-3 py-2.5 text-start text-xs transition-colors hover:border-primary/40 hover:bg-white/6"
                     >
                       <div className="flex min-w-0 items-center gap-2">
                         {selected ? (

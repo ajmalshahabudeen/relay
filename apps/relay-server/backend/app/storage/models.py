@@ -64,6 +64,12 @@ class StorageUpdateRequest(BaseModel):
     isEnabled: bool | None = None
     isDefault: bool | None = None
     quotaBytes: int | None = Field(default=None, ge=0)
+    isTelegramPremium: bool | None = None
+
+
+class MediaAckRequest(BaseModel):
+    recipientId: str = Field(min_length=1, max_length=128)
+    ciphertextSha256: str | None = Field(default=None, max_length=128)
 
 
 class TelegramStartLoginRequest(BaseModel):
@@ -138,6 +144,16 @@ def serialize_storage_row(row: dict[str, Any]) -> dict[str, Any]:
         "lastLatencyMs": (
             int(row["lastLatencyMs"]) if row.get("lastLatencyMs") is not None else None
         ),
+        "avgThroughputBps": (
+            str(int(row["avgThroughputBps"]))
+            if row.get("avgThroughputBps") is not None
+            else None
+        ),
+        "successCount": int(row.get("successCount") or 0),
+        "failureCount": int(row.get("failureCount") or 0),
+        "consecutiveFailures": int(row.get("consecutiveFailures") or 0),
+        "circuitOpenUntil": _iso(row.get("circuitOpenUntil")),
+        "isTelegramPremium": bool(row.get("isTelegramPremium", False)),
         "lastCheckedAt": _iso(row.get("lastCheckedAt")),
         "createdById": row.get("createdById"),
         "createdAt": _iso(row.get("createdAt")),

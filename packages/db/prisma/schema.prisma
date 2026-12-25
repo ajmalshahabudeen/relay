@@ -184,10 +184,51 @@ model StorageProvider {
   lastLatencyMs   Int?
   lastCheckedAt   DateTime?
   createdById     String?
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  avgThroughputBps    BigInt?
+  successCount        Int       @default(0)
+  failureCount        Int       @default(0)
+  consecutiveFailures Int       @default(0)
+  circuitOpenUntil    DateTime?
+  isTelegramPremium   Boolean   @default(false)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   @@index([provider])
   @@index([status])
   @@map("storageProvider")
+}
+
+model RelayFile {
+  id                      String    @id
+  senderId                String?
+  recipientId             String
+  sizeBytes               BigInt
+  ciphertextSha256        String
+  status                  String    @default("staged")
+  spoolPath               String?
+  spoolDeletedAt          DateTime?
+  storageProviderId       String?
+  storageProviderName     String?
+  storageProviderKind     String?
+  remoteKey               String?
+  remoteMeta              String?
+  routingScore            Float?
+  uploadDurationMs        Int?
+  uploadThroughputBps     BigInt?
+  attempts                Int       @default(0)
+  lastError               String?
+  receiptStatus           String    @default("pending")
+  receivedAt              DateTime?
+  lastRecipientActivityAt DateTime  @default(now())
+  expiresAt               DateTime
+  deleteReason            String?
+  deletedAt               DateTime?
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+
+  @@index([status])
+  @@index([recipientId, status])
+  @@index([expiresAt])
+  @@index([storageProviderId])
+  @@map("relayFile")
 }

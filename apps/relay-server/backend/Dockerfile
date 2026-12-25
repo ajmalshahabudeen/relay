@@ -29,8 +29,8 @@ RUN apt-get update \
 
 RUN groupadd --system --gid 10001 relay \
     && useradd --system --uid 10001 --gid relay --no-create-home relay \
-    && mkdir -p /backups/postgres/corrupt /backups/redis/corrupt /backups/state \
-    && chown -R relay:relay /backups
+    && mkdir -p /backups/postgres/corrupt /backups/redis/corrupt /backups/state /spool/incoming /spool/tmp \
+    && chown -R relay:relay /backups /spool
 
 COPY --from=builder /install /usr/local
 COPY --chown=relay:relay app ./app

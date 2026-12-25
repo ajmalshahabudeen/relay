@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import signal
 import threading
@@ -20,6 +21,7 @@ from app.recovery import (
     save_monitor_status,
     write_heartbeat,
 )
+from app.storage.orchestrator import sweep_expired_and_orphans
 
 settings = get_settings()
 logging.basicConfig(
@@ -57,6 +59,7 @@ def run_monitor_forever() -> None:
     last_deep_check = 0.0
     last_pg_backup = 0.0
     last_redis_backup = 0.0
+    last_retention_sweep = 0.0
 
     # Wait briefly on cold start so dependent services settle before first backup.
     write_heartbeat("starting")
@@ -150,6 +153,19 @@ def run_monitor_forever() -> None:
                         redis_failures = 0
                 else:
                     logger.warning("Redis auto-fix skipped: %s", reason)
+
+        # --- 60-day inactivity cloud deletion & orphaned Docker spool cleanup ---
+        if pg_health["ok"] and (now - last_retention_sweep) >= max(60, settings.cleanup_interval_seconds):
+            last_retention_sweep = now
+            try:
+                sweep_res = asyncio.run(sweep_expired_and_orphans())
+                if (
+                    sweep_res.get("expiredDeleted", 0) > 0
+                    or sweep_res.get("orphans", {}).get("removedFiles", 0) > 0
+                ):
+                    logger.info("Retention & spool cleanup sweep: %s", sweep_res)
+            except Exception as exc:
+                logger.warning("Retention & spool cleanup skipped: %s", exc)
 
         overall = "healthy" if (pg_health["ok"] and redis_health["ok"]) else "degraded"
         status_payload = {

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import UTC, datetime
 from typing import Any
@@ -16,6 +17,11 @@ from app.recovery import (
     recovery_lock,
     repair_postgres_soft,
     repair_redis_soft,
+)
+from app.storage.orchestrator import (
+    delete_cloud_file,
+    dispatch_staged_file,
+    sweep_expired_and_orphans,
 )
 
 logger = logging.getLogger("relay.worker")
@@ -232,3 +238,26 @@ def auto_repair_task(job_id: str, target: str = "all") -> None:
             },
         )
         raise
+
+
+@dramatiq.actor(max_retries=3, min_backoff=2000, max_backoff=30000)
+def upload_staged_file_task(file_id: str) -> None:
+    logger.info("Dispatching staged encrypted file=%s via smart router", file_id)
+    result = asyncio.run(dispatch_staged_file(file_id))
+    if not result.get("ok"):
+        logger.warning("upload_staged_file_task failed for %s: %s", file_id, result.get("error"))
+
+
+@dramatiq.actor(max_retries=5, min_backoff=3000, max_backoff=60000)
+def delete_cloud_file_task(file_id: str, reason: str = "receiver_confirmed") -> None:
+    logger.info("Deleting cloud file=%s (reason=%s)", file_id, reason)
+    result = asyncio.run(delete_cloud_file(file_id, reason=reason))
+    if not result.get("ok"):
+        raise RuntimeError(result.get("error") or "Cloud deletion failed.")
+
+
+@dramatiq.actor(max_retries=1, min_backoff=5000, max_backoff=30000)
+def sweep_retention_and_spool_task() -> None:
+    logger.info("Running 60-day inactivity and orphan spool cleanup sweep")
+    result = asyncio.run(sweep_expired_and_orphans())
+    logger.info("Cleanup sweep result: %s", result)

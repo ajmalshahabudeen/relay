@@ -673,3 +673,314 @@ async def tg_logout_session(cfg: dict[str, Any]) -> None:
         logger.debug("Ignoring Telegram logout error: %s", exc)
     finally:
         await client.disconnect()
+
+
+# ---------------------------------------------------------------------------
+# Opaque encrypted blob Upload / Download / Delete across all 4 providers
+# (Server never inspects or decrypts plaintext contents or filenames.)
+# ---------------------------------------------------------------------------
+
+
+def _build_remote_object_key(cfg: dict[str, Any], file_id: str) -> str:
+    prefix = (cfg.get("prefix") or "").strip().strip("/")
+    key = f"relay/files/{file_id}.enc"
+    return f"{prefix}/{key}" if prefix else key
+
+
+def _upload_s3_sync(
+    cfg: dict[str, Any], is_r2: bool, local_path: str, file_id: str
+) -> dict[str, Any]:
+    client = _build_s3_client(cfg, is_r2=is_r2)
+    bucket = cfg["bucket"].strip()
+    remote_key = _build_remote_object_key(cfg, file_id)
+    client.upload_file(
+        local_path,
+        bucket,
+        remote_key,
+        ExtraArgs={"ContentType": "application/octet-stream"},
+    )
+    return {
+        "remoteKey": remote_key,
+        "remoteMeta": {"bucket": bucket, "isR2": is_r2},
+    }
+
+
+def _download_s3_sync(
+    cfg: dict[str, Any], is_r2: bool, remote_key: str, dest_path: str
+) -> None:
+    client = _build_s3_client(cfg, is_r2=is_r2)
+    client.download_file(cfg["bucket"].strip(), remote_key, dest_path)
+
+
+def _delete_s3_sync(cfg: dict[str, Any], is_r2: bool, remote_key: str) -> None:
+    client = _build_s3_client(cfg, is_r2=is_r2)
+    client.delete_object(Bucket=cfg["bucket"].strip(), Key=remote_key)
+
+
+async def _upload_gdrive(
+    cfg: dict[str, Any], local_path: str, file_id: str, size_bytes: int
+) -> dict[str, Any]:
+    token, _ = await _get_gdrive_access_token(cfg)
+    folder_id = (cfg.get("folderId") or "").strip() or None
+    metadata: dict[str, Any] = {
+        "name": f"{file_id}.enc",
+        "mimeType": "application/octet-stream",
+    }
+    if folder_id:
+        metadata["parents"] = [folder_id]
+
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json; charset=UTF-8",
+        "X-Upload-Content-Type": "application/octet-stream",
+        "X-Upload-Content-Length": str(size_bytes),
+    }
+
+    async with httpx.AsyncClient(timeout=120.0) as http:
+        init_resp = await http.post(
+            "https://www.googleapis.com/upload/drive/v3/files",
+            params={"uploadType": "resumable", "supportsAllDrives": "true"},
+            headers=headers,
+            json=metadata,
+        )
+        if init_resp.status_code not in (200, 201):
+            raise RuntimeError(
+                f"Google Drive resumable upload init failed ({init_resp.status_code}): {init_resp.text[:250]}"
+            )
+        upload_url = init_resp.headers.get("Location")
+        if not upload_url:
+            raise RuntimeError("Google Drive did not return an upload Location URL.")
+
+        def _file_chunks():
+            with open(local_path, "rb") as handle:
+                while True:
+                    chunk = handle.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    yield chunk
+
+        put_resp = await http.put(
+            upload_url,
+            headers={
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(size_bytes),
+            },
+            content=_file_chunks(),
+        )
+        if put_resp.status_code not in (200, 201):
+            raise RuntimeError(
+                f"Google Drive upload failed ({put_resp.status_code}): {put_resp.text[:250]}"
+            )
+        created = put_resp.json()
+        drive_id = created.get("id")
+        if not drive_id:
+            raise RuntimeError("Google Drive upload succeeded without returning file ID.")
+        return {
+            "remoteKey": str(drive_id),
+            "remoteMeta": {"driveFileId": str(drive_id), "folderId": folder_id},
+        }
+
+
+async def _download_gdrive(cfg: dict[str, Any], remote_file_id: str, dest_path: str) -> None:
+    token, _ = await _get_gdrive_access_token(cfg)
+    async with httpx.AsyncClient(timeout=120.0) as http:
+        async with http.stream(
+            "GET",
+            f"https://www.googleapis.com/drive/v3/files/{remote_file_id}",
+            params={"alt": "media", "supportsAllDrives": "true"},
+            headers={"Authorization": f"Bearer {token}"},
+        ) as resp:
+            if resp.status_code != 200:
+                raise RuntimeError(
+                    f"Google Drive download failed ({resp.status_code})."
+                )
+            with open(dest_path, "wb") as handle:
+                async for chunk in resp.aiter_bytes(chunk_size=1024 * 1024):
+                    handle.write(chunk)
+
+
+async def _delete_gdrive(cfg: dict[str, Any], remote_file_id: str) -> None:
+    token, _ = await _get_gdrive_access_token(cfg)
+    async with httpx.AsyncClient(timeout=30.0) as http:
+        resp = await http.delete(
+            f"https://www.googleapis.com/drive/v3/files/{remote_file_id}",
+            params={"supportsAllDrives": "true"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        if resp.status_code not in (200, 204, 404):
+            raise RuntimeError(
+                f"Google Drive delete failed ({resp.status_code}): {resp.text[:200]}"
+            )
+
+
+def _tg_resolve_target_entity(cfg: dict[str, Any]) -> Any:
+    target_peer_id = int(cfg.get("targetPeerId") or 0)
+    target_kind = cfg.get("targetPeerKind") or "saved"
+    target_access_hash = cfg.get("targetAccessHash")
+    if target_peer_id == 0 or target_kind == "saved":
+        return "me"
+    if target_kind == "channel" and target_access_hash:
+        return InputPeerChannel(target_peer_id, int(target_access_hash))
+    return target_peer_id
+
+
+async def _upload_telegram(
+    cfg: dict[str, Any],
+    local_path: str,
+    file_id: str,
+    size_bytes: int,
+    ciphertext_sha256: str,
+) -> dict[str, Any]:
+    if not cfg.get("sessionString"):
+        raise RuntimeError("Telegram session is not authorized.")
+    client = _make_tg_client(cfg["sessionString"], int(cfg["apiId"]), cfg["apiHash"])
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telegram session expired.")
+        entity = _tg_resolve_target_entity(cfg)
+        caption = json.dumps(
+            {
+                "tag": "relay-storage:v1",
+                "fileId": file_id,
+                "sizeBytes": size_bytes,
+                "sha256": ciphertext_sha256,
+            }
+        )
+        msg = await client.send_file(
+            entity,
+            file=local_path,
+            caption=caption,
+            force_document=True,
+        )
+        return {
+            "remoteKey": str(msg.id),
+            "remoteMeta": {
+                "messageId": int(msg.id),
+                "targetPeerId": str(cfg.get("targetPeerId") or 0),
+                "targetPeerKind": cfg.get("targetPeerKind") or "saved",
+                "targetAccessHash": cfg.get("targetAccessHash"),
+            },
+        }
+    finally:
+        await client.disconnect()
+
+
+async def _download_telegram(
+    cfg: dict[str, Any], remote_meta: dict[str, Any], remote_key: str, dest_path: str
+) -> None:
+    if not cfg.get("sessionString"):
+        raise RuntimeError("Telegram session is not authorized.")
+    msg_id = int(remote_meta.get("messageId") or remote_key)
+    peer_id = int(remote_meta.get("targetPeerId") or cfg.get("targetPeerId") or 0)
+    peer_kind = remote_meta.get("targetPeerKind") or cfg.get("targetPeerKind") or "saved"
+    access_hash = remote_meta.get("targetAccessHash") or cfg.get("targetAccessHash")
+
+    client = _make_tg_client(cfg["sessionString"], int(cfg["apiId"]), cfg["apiHash"])
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telegram session expired.")
+        if peer_id == 0 or peer_kind == "saved":
+            entity: Any = "me"
+        elif peer_kind == "channel" and access_hash:
+            entity = InputPeerChannel(peer_id, int(access_hash))
+        else:
+            entity = peer_id
+        msg = await client.get_messages(entity, ids=msg_id)
+        if msg is None:
+            raise RuntimeError(f"Telegram message {msg_id} was not found.")
+        await client.download_media(msg, file=dest_path)
+    finally:
+        await client.disconnect()
+
+
+async def _delete_telegram(
+    cfg: dict[str, Any], remote_meta: dict[str, Any], remote_key: str
+) -> None:
+    if not cfg.get("sessionString"):
+        raise RuntimeError("Telegram session is not authorized.")
+    msg_id = int(remote_meta.get("messageId") or remote_key)
+    peer_id = int(remote_meta.get("targetPeerId") or cfg.get("targetPeerId") or 0)
+    peer_kind = remote_meta.get("targetPeerKind") or cfg.get("targetPeerKind") or "saved"
+    access_hash = remote_meta.get("targetAccessHash") or cfg.get("targetAccessHash")
+
+    client = _make_tg_client(cfg["sessionString"], int(cfg["apiId"]), cfg["apiHash"])
+    await client.connect()
+    try:
+        if not await client.is_user_authorized():
+            raise RuntimeError("Telegram session expired.")
+        if peer_id == 0 or peer_kind == "saved":
+            entity: Any = "me"
+        elif peer_kind == "channel" and access_hash:
+            entity = InputPeerChannel(peer_id, int(access_hash))
+        else:
+            entity = peer_id
+        await client.delete_messages(entity, [msg_id])
+    finally:
+        await client.disconnect()
+
+
+async def upload_blob_to_provider(
+    provider_kind: str,
+    cfg: dict[str, Any],
+    *,
+    local_path: str,
+    file_id: str,
+    size_bytes: int,
+    ciphertext_sha256: str,
+) -> dict[str, Any]:
+    if provider_kind == "s3":
+        return await asyncio.to_thread(_upload_s3_sync, cfg, False, local_path, file_id)
+    if provider_kind == "r2":
+        return await asyncio.to_thread(_upload_s3_sync, cfg, True, local_path, file_id)
+    if provider_kind == "gdrive":
+        return await _upload_gdrive(cfg, local_path, file_id, size_bytes)
+    if provider_kind == "telegram":
+        return await _upload_telegram(cfg, local_path, file_id, size_bytes, ciphertext_sha256)
+    raise RuntimeError(f"Unsupported storage provider: {provider_kind}")
+
+
+async def download_blob_from_provider(
+    provider_kind: str,
+    cfg: dict[str, Any],
+    *,
+    remote_key: str,
+    remote_meta: dict[str, Any],
+    dest_path: str,
+) -> None:
+    if provider_kind == "s3":
+        await asyncio.to_thread(_download_s3_sync, cfg, False, remote_key, dest_path)
+        return
+    if provider_kind == "r2":
+        await asyncio.to_thread(_download_s3_sync, cfg, True, remote_key, dest_path)
+        return
+    if provider_kind == "gdrive":
+        await _download_gdrive(cfg, remote_key, dest_path)
+        return
+    if provider_kind == "telegram":
+        await _download_telegram(cfg, remote_meta, remote_key, dest_path)
+        return
+    raise RuntimeError(f"Unsupported storage provider: {provider_kind}")
+
+
+async def delete_blob_from_provider(
+    provider_kind: str,
+    cfg: dict[str, Any],
+    *,
+    remote_key: str,
+    remote_meta: dict[str, Any],
+) -> None:
+    if provider_kind == "s3":
+        await asyncio.to_thread(_delete_s3_sync, cfg, False, remote_key)
+        return
+    if provider_kind == "r2":
+        await asyncio.to_thread(_delete_s3_sync, cfg, True, remote_key)
+        return
+    if provider_kind == "gdrive":
+        await _delete_gdrive(cfg, remote_key)
+        return
+    if provider_kind == "telegram":
+        await _delete_telegram(cfg, remote_meta, remote_key)
+        return
+    raise RuntimeError(f"Unsupported storage provider: {provider_kind}")

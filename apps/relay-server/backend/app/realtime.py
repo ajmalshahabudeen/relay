@@ -33,6 +33,8 @@ BEGIN
       meta := jsonb_build_object('role', OLD.role);
     ELSIF target_table = 'storageProvider' THEN
       meta := jsonb_build_object('provider', OLD.provider, 'status', OLD.status);
+    ELSIF target_table = 'relayFile' THEN
+      meta := jsonb_build_object('status', OLD.status, 'storageProviderId', OLD."storageProviderId");
     END IF;
   ELSE
     row_id := COALESCE(NEW.id::text, '');
@@ -42,6 +44,8 @@ BEGIN
       meta := jsonb_build_object('provider', NEW.provider, 'status', NEW.status);
     ELSIF target_table = 'session' THEN
       meta := jsonb_build_object('userId', NEW."userId");
+    ELSIF target_table = 'relayFile' THEN
+      meta := jsonb_build_object('status', NEW.status, 'storageProviderId', NEW."storageProviderId");
     END IF;
   END IF;
 
@@ -63,7 +67,7 @@ DO $$
 DECLARE
   tbl text;
 BEGIN
-  FOREACH tbl IN ARRAY ARRAY['user', 'session', 'storageProvider']
+  FOREACH tbl IN ARRAY ARRAY['user', 'session', 'storageProvider', 'relayFile']
   LOOP
     IF to_regclass('public."' || tbl || '"') IS NOT NULL THEN
       EXECUTE format('DROP TRIGGER IF EXISTS %I ON public.%I', 'relay_notify_' || tbl, tbl);
@@ -409,6 +413,8 @@ class RealtimeHub:
                                 await self.publish_event("storage.changed", parsed)
                             elif table == "session":
                                 await self.publish_event("sessions.changed", parsed)
+                            elif table == "relayFile":
+                                await self.publish_event("files.changed", parsed)
                             else:
                                 await self.publish_event("db.changed", parsed)
                         except Exception as exc:

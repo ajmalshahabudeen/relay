@@ -8,6 +8,7 @@ volumes:
   relay_postgres_data:
   relay_redis_data:
   relay_backups:
+  relay_spool:
 
 services:
   postgres:
@@ -114,9 +115,14 @@ services:
       AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
       AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
       MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile}
+      SPOOL_DIR: /spool
+      FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
+      CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-900}
+      SPOOL_MAX_FILE_BYTES: ${SPOOL_MAX_FILE_BYTES:-2147483648}
     volumes:
       - relay_backups:/backups
+      - relay_spool:/spool
     ports:
       - "${FASTAPI_PORT:-38491}:38491"
     healthcheck:
@@ -164,9 +170,12 @@ services:
       DRAMATIQ_THREADS: ${DRAMATIQ_THREADS:-4}
       BACKUP_DIR: /backups
       BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile}
+      SPOOL_DIR: /spool
+      FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
     volumes:
       - relay_backups:/backups
+      - relay_spool:/spool
     healthcheck:
       test:
         [
@@ -214,9 +223,13 @@ services:
       AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
       AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
       MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile}
+      SPOOL_DIR: /spool
+      FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
+      CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-900}
     volumes:
       - relay_backups:/backups
+      - relay_spool:/spool
     healthcheck:
       test:
         [

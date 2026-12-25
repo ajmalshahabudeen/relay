@@ -49,10 +49,82 @@ export type StorageProviderItem = {
   totalBytes: string | null;
   objectCount: number | null;
   lastLatencyMs: number | null;
+  avgThroughputBps?: string | null;
+  successCount?: number;
+  failureCount?: number;
+  consecutiveFailures?: number;
+  circuitOpenUntil?: string | null;
+  isTelegramPremium?: boolean;
   lastCheckedAt: string | null;
   createdById: string | null;
   createdAt: string | null;
   updatedAt: string | null;
+};
+
+export type StorageRoutingCandidate = {
+  id: string;
+  name: string;
+  provider: StorageProviderKind;
+  eligible: boolean;
+  circuitOpen: boolean;
+  reason: string | null;
+  score: number;
+  rank: number | null;
+  freeBytes: string | null;
+  inFlightCount: number;
+  inFlightBytes: string;
+  reliabilityPct: number;
+  breakdown: {
+    speed: number;
+    reliability: number;
+    capacity: number;
+    load: number;
+  };
+};
+
+export type SpoolStats = {
+  spoolDir: string;
+  fileCount: number;
+  usedBytes: string;
+  diskTotalBytes: string;
+  diskFreeBytes: string;
+};
+
+export type RelayFilesSummary = {
+  stagedCount: number;
+  storedCount: number;
+  storedBytes: string;
+  failedCount: number;
+  deletedReceivedCount: number;
+  deletedExpiredCount: number;
+  inactivityDays: number;
+};
+
+export type RelayFileItem = {
+  id: string;
+  senderId: string | null;
+  recipientId: string;
+  sizeBytes: string;
+  ciphertextSha256: string;
+  status: "staged" | "uploading" | "stored" | "deleting" | "deleted" | "failed";
+  spoolCleared: boolean;
+  spoolDeletedAt: string | null;
+  storageProviderId: string | null;
+  storageProviderName: string | null;
+  storageProviderKind: StorageProviderKind | null;
+  remoteKey: string | null;
+  routingScore: number | null;
+  uploadDurationMs: number | null;
+  uploadThroughputBps: string | null;
+  attempts: number;
+  lastError: string | null;
+  receiptStatus: "pending" | "confirmed";
+  receivedAt: string | null;
+  lastRecipientActivityAt: string | null;
+  expiresAt: string | null;
+  deleteReason: string | null;
+  deletedAt: string | null;
+  createdAt: string | null;
 };
 
 export type StorageSummary = {
@@ -69,7 +141,17 @@ export type StorageSummary = {
 export type StorageListResponse = {
   items: StorageProviderItem[];
   summary: StorageSummary;
+  routing?: StorageRoutingCandidate[];
+  spool?: SpoolStats;
+  filesSummary?: RelayFilesSummary;
 };
+
+export function formatSpeed(bps: string | number | null | undefined): string {
+  if (bps === null || bps === undefined || bps === "") return "—";
+  const value = typeof bps === "string" ? Number(bps) : bps;
+  if (!Number.isFinite(value) || value <= 0) return "—";
+  return `${formatBytes(value)}/s`;
+}
 
 export type TelegramDialogOption = {
   peerId: string;

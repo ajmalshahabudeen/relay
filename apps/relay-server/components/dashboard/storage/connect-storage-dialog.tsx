@@ -58,7 +58,6 @@ export function ConnectStorageDialog({
 
   // Shared
   const [name, setName] = useState("");
-  const [isDefault, setIsDefault] = useState(false);
 
   // R2 fields
   const [r2AccountId, setR2AccountId] = useState("");
@@ -127,7 +126,6 @@ export function ConnectStorageDialog({
 
     setProvider(initialProvider);
     setName("");
-    setIsDefault(false);
     setR2AccountId("");
     setR2Bucket("");
     setR2AccessKey("");
@@ -213,7 +211,6 @@ export function ConnectStorageDialog({
         cloudflareApiToken: r2ApiToken.trim() || null,
         prefix: r2Prefix.trim(),
         quotaBytes: parseQuotaBytes(r2QuotaGb),
-        isDefault,
       };
     } else if (kind === "s3") {
       if (!s3Bucket.trim() || !s3AccessKey.trim() || !s3SecretKey.trim()) {
@@ -231,7 +228,6 @@ export function ConnectStorageDialog({
         prefix: s3Prefix.trim(),
         forcePathStyle: s3ForcePath,
         quotaBytes: parseQuotaBytes(s3QuotaGb),
-        isDefault,
       };
     } else {
       if (
@@ -256,7 +252,6 @@ export function ConnectStorageDialog({
         folderId: gdFolderId.trim() || null,
         folderName: gdFolderName.trim() || "Relay Storage",
         createFolderIfMissing: gdAutoCreate,
-        isDefault,
       };
     }
 
@@ -315,7 +310,6 @@ export function ConnectStorageDialog({
           apiId: parsedApiId,
           apiHash: tgApiHash.trim(),
           phone: tgPhone.trim(),
-          isDefault,
         }),
       });
       const data = (await res.json().catch(() => null)) as {
@@ -502,8 +496,9 @@ export function ConnectStorageDialog({
           {resumeTelegramItem ? "Finish Telegram setup" : "Connect storage"}
         </DialogTitle>
         <DialogDescription className="text-xs text-muted-foreground">
-          Credentials are encrypted before storing. Add as many accounts or
-          buckets as you need.
+          Credentials are encrypted before storing. Add unlimited backends —
+          uploads are assigned automatically by speed, reliability, and free
+          space (no fixed default).
         </DialogDescription>
       </DialogHeader>
 
@@ -549,38 +544,28 @@ export function ConnectStorageDialog({
           </TabsList>
         ) : null}
 
-        {/* Shared name + default row (hidden in Telegram post-start steps) */}
+        {/* Shared connection label (hidden in Telegram post-start steps) */}
         {!(provider === "telegram" && tgStep !== "credentials") ? (
-          <div className="flex flex-wrap items-end justify-between gap-4">
-            <div className="flex min-w-[220px] flex-1 flex-col gap-1.5">
-              <Label htmlFor="storage-name" className="text-xs text-zinc-300">
-                Connection label
-              </Label>
-              <Input
-                id="storage-name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                autoComplete="off"
-                placeholder={
-                  provider === "r2"
-                    ? "R2 Primary Chats"
-                    : provider === "s3"
-                      ? "MinIO Homelab"
-                      : provider === "gdrive"
-                        ? "Personal Drive"
-                        : "TG Vault"
-                }
-                className="border-white/12 bg-[#0a0a0c]"
-              />
-            </div>
-            <div className="flex items-center gap-2 pb-1.5">
-              <Switch
-                isSelected={isDefault}
-                onChange={setIsDefault}
-                aria-label="Set as default storage"
-              />
-              <span className="text-xs text-zinc-300">Default</span>
-            </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="storage-name" className="text-xs text-zinc-300">
+              Connection label
+            </Label>
+            <Input
+              id="storage-name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              autoComplete="off"
+              placeholder={
+                provider === "r2"
+                  ? "R2 Pool Node 1"
+                  : provider === "s3"
+                    ? "MinIO Homelab"
+                    : provider === "gdrive"
+                      ? "Personal Drive"
+                      : "TG Vault"
+              }
+              className="border-white/12 bg-[#0a0a0c]"
+            />
           </div>
         ) : null}
 

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowClockwiseIcon,
+  BroomIcon,
   CloudIcon,
   FolderOpenIcon,
   GoogleDriveLogoIcon,
@@ -10,7 +11,6 @@ import {
   MagnifyingGlassIcon,
   PaperPlaneTiltIcon,
   PlusIcon,
-  StarIcon,
   TrashIcon,
 } from "@phosphor-icons/react";
 import { toast } from "sonner";
@@ -42,11 +42,16 @@ import { Switch } from "@workspace/ui/components/switch";
 import { cn } from "@workspace/ui/lib/utils";
 import {
   formatBytes,
+  formatSpeed,
   getUsagePercent,
   PROVIDER_META,
+  type RelayFileItem,
+  type RelayFilesSummary,
+  type SpoolStats,
   type StorageListResponse,
   type StorageProviderItem,
   type StorageProviderKind,
+  type StorageRoutingCandidate,
 } from "@/lib/storage-types";
 import { useRealtime } from "../realtime-provider";
 import { BucketObjectsDialog } from "./bucket-objects-dialog";
@@ -74,14 +79,29 @@ function ProviderIcon({
 
 export function StorageView({
   initialData,
+  initialFiles,
   initialError,
 }: {
   initialData: StorageListResponse;
+  initialFiles?: RelayFileItem[];
   initialError?: string | null;
 }) {
   const rt = useRealtime();
   const [items, setItems] = useState<StorageProviderItem[]>(initialData.items);
   const [summary, setSummary] = useState(initialData.summary);
+  const [routing, setRouting] = useState<StorageRoutingCandidate[]>(
+    initialData.routing || []
+  );
+  const [spool, setSpool] = useState<SpoolStats | null>(
+    initialData.spool || null
+  );
+  const [filesSummary, setFilesSummary] = useState<RelayFilesSummary | null>(
+    initialData.filesSummary || null
+  );
+  const [recentFiles, setRecentFiles] = useState<RelayFileItem[]>(
+    initialFiles || []
+  );
+  const [sweeping, setSweeping] = useState(false);
   const [filter, setFilter] = useState<"all" | StorageProviderKind>("all");
   const [statusFilter, setStatusFilter] = useState<
     "all" | "connected" | "pending" | "error" | "paused"
@@ -105,6 +125,25 @@ export function StorageView({
     useState<StorageProviderItem | null>(null);
   const [logoutTelegramOnDelete, setLogoutTelegramOnDelete] = useState(false);
 
+  const loadFiles = useCallback(async () => {
+    try {
+      const res = await fetch("/api/admin/storage/files?limit=25", {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        files?: RelayFileItem[];
+        summary?: RelayFilesSummary;
+        spool?: SpoolStats;
+      };
+      if (data.files) setRecentFiles(data.files);
+      if (data.summary) setFilesSummary(data.summary);
+      if (data.spool) setSpool(data.spool);
+    } catch {
+      // Non-fatal background refresh.
+    }
+  }, []);
+
   const loadStorage = useCallback(async (silent = false) => {
     if (!silent) setRefreshing(true);
     try {
@@ -116,12 +155,48 @@ export function StorageView({
       const data = (await res.json()) as StorageListResponse;
       setItems(data.items || []);
       setSummary(data.summary);
+      if (data.routing) setRouting(data.routing);
+      if (data.spool) setSpool(data.spool);
+      if (data.filesSummary) setFilesSummary(data.filesSummary);
     } catch {
       if (!silent) toast.error("Network error loading storage.");
     } finally {
       if (!silent) setRefreshing(false);
     }
   }, []);
+
+  const routingById = useMemo(() => {
+    const map = new Map<string, StorageRoutingCandidate>();
+    for (const r of routing) {
+      map.set(r.id, r);
+    }
+    return map;
+  }, [routing]);
+
+  const handleSweep = async () => {
+    setSweeping(true);
+    try {
+      const res = await fetch("/api/admin/storage/sweep", { method: "POST" });
+      const data = (await res.json().catch(() => null)) as {
+        expiredDeleted?: number;
+        orphans?: { removedFiles?: number };
+        error?: string;
+      } | null;
+      if (!res.ok) {
+        toast.error(data?.error || "Cleanup sweep failed.");
+        return;
+      }
+      toast.success(
+        `Cleanup done: ${data?.expiredDeleted ?? 0} expired cloud file(s), ${data?.orphans?.removedFiles ?? 0} orphan temp file(s) removed.`
+      );
+      void loadStorage(true);
+      void loadFiles();
+    } catch {
+      toast.error("Network error running cleanup.");
+    } finally {
+      setSweeping(false);
+    }
+  };
 
   useEffect(() => {
     if (initialError) {
@@ -130,10 +205,18 @@ export function StorageView({
   }, [initialError]);
 
   useEffect(() => {
-    return rt.subscribe("storage.changed", () => {
+    const unsubStorage = rt.subscribe("storage.changed", () => {
       void loadStorage(true);
     });
-  }, [loadStorage, rt]);
+    const unsubFiles = rt.subscribe("files.changed", () => {
+      void loadFiles();
+      void loadStorage(true);
+    });
+    return () => {
+      unsubStorage();
+      unsubFiles();
+    };
+  }, [loadFiles, loadStorage, rt]);
 
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -322,8 +405,9 @@ export function StorageView({
             Storage
           </h1>
           <p className="text-sm text-muted-foreground">
-            Connect unlimited S3, Cloudflare R2, Google Drive, and Telegram
-            channel backends for persistent chat media.
+            Unlimited storage pool with automatic smart routing — no fixed
+            default. Encrypted blobs stage briefly on disk, fan out to the
+            fastest healthy provider, then clear immediately.
           </p>
         </div>
 
@@ -418,6 +502,59 @@ export function StorageView({
           </div>
         </dl>
         <Separator className="bg-white/10" />
+      </section>
+
+      {/* Temporary Docker spool & 60-day auto-deletion metrics */}
+      <section
+        aria-label="Staging spool and retention policy"
+        className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-white/10 bg-white/[0.02] px-5 py-4"
+      >
+        <dl className="flex flex-wrap items-center gap-x-7 gap-y-2 text-xs">
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-muted-foreground">Temp Docker spool</dt>
+            <dd className="tabular-nums font-semibold text-foreground">
+              {spool
+                ? `${spool.fileCount} file(s) · ${formatBytes(spool.usedBytes)}`
+                : "0 file(s) · 0 B"}
+            </dd>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-muted-foreground">In cloud</dt>
+            <dd className="tabular-nums font-semibold text-foreground">
+              {filesSummary
+                ? `${filesSummary.storedCount} (${formatBytes(filesSummary.storedBytes)})`
+                : "0 (0 B)"}
+            </dd>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-muted-foreground">Cleared on receipt</dt>
+            <dd className="tabular-nums font-semibold text-primary">
+              {filesSummary?.deletedReceivedCount ?? 0}
+            </dd>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            <dt className="text-muted-foreground">
+              Expired ({filesSummary?.inactivityDays ?? 60}d inactive)
+            </dt>
+            <dd className="tabular-nums font-semibold text-foreground">
+              {filesSummary?.deletedExpiredCount ?? 0}
+            </dd>
+          </div>
+        </dl>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          isDisabled={sweeping}
+          onPress={() => {
+            void handleSweep();
+          }}
+          className="h-8 rounded-full border-white/12 bg-white/4 px-3.5 text-xs font-semibold hover:bg-white/10"
+        >
+          <BroomIcon weight="bold" className="size-3.5" />
+          {sweeping ? "Cleaning…" : "Run cleanup"}
+        </Button>
       </section>
 
       {/* Filter pills + search/status toolbar */}
@@ -586,14 +723,16 @@ export function StorageView({
                     ? `${item.publicMeta.targetPeerTitle}${item.publicMeta.username ? ` · @${item.publicMeta.username}` : ""}`
                     : item.publicMeta.phoneMasked || "Telegram";
 
+            const routeInfo = routingById.get(item.id);
+
             return (
               <article
                 key={item.id}
                 className={cn(
                   "flex flex-col gap-4 rounded-3xl border bg-[#050507] p-5 transition-colors",
-                  item.status === "error"
+                  item.status === "error" || routeInfo?.circuitOpen
                     ? "border-rose-500/35"
-                    : item.isDefault
+                    : routeInfo?.rank === 1
                       ? "border-primary/35"
                       : "border-white/10"
                 )}
@@ -611,10 +750,13 @@ export function StorageView({
                         <h2 className="truncate text-sm font-bold text-foreground">
                           {item.name}
                         </h2>
-                        {item.isDefault ? (
-                          <Badge className="gap-1 bg-primary/18 text-[10px] font-semibold text-primary ring-1 ring-primary/30">
-                            <StarIcon weight="fill" className="size-2.5" />
-                            Default
+                        {routeInfo?.rank ? (
+                          <Badge className="bg-primary/14 text-[10px] font-semibold tabular-nums text-primary ring-1 ring-primary/25">
+                            #{routeInfo.rank} · {routeInfo.score.toFixed(0)}
+                          </Badge>
+                        ) : routeInfo?.circuitOpen ? (
+                          <Badge variant="destructive" className="text-[10px]">
+                            Cooldown
                           </Badge>
                         ) : null}
                       </div>
@@ -695,6 +837,25 @@ export function StorageView({
                           : "—"}
                       </dd>
                     </div>
+                    <div>
+                      <dt className="inline">Speed: </dt>
+                      <dd className="inline tabular-nums text-zinc-200">
+                        {formatSpeed(item.avgThroughputBps)}
+                      </dd>
+                    </div>
+                    {routeInfo ? (
+                      <div>
+                        <dt className="inline">Reliability: </dt>
+                        <dd className="inline tabular-nums text-zinc-200">
+                          {routeInfo.reliabilityPct}%
+                        </dd>
+                      </div>
+                    ) : null}
+                    {routeInfo && routeInfo.inFlightCount > 0 ? (
+                      <div className="text-primary">
+                        {routeInfo.inFlightCount} uploading
+                      </div>
+                    ) : null}
                     {item.publicMeta.metricsSource === "cloudflare_api" ? (
                       <div className="text-primary/90">CF API exact</div>
                     ) : null}
@@ -777,21 +938,6 @@ export function StorageView({
                         Objects
                       </Button>
                     ) : null}
-
-                    {!item.isDefault && item.status === "connected" ? (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        isDisabled={isBusy}
-                        onPress={() => {
-                          void handlePatch(item, { isDefault: true });
-                        }}
-                        className="h-8 rounded-full px-3 text-xs text-muted-foreground hover:text-foreground"
-                      >
-                        Set default
-                      </Button>
-                    ) : null}
                   </div>
 
                   <Button
@@ -813,6 +959,80 @@ export function StorageView({
           })}
         </div>
       )}
+
+      {/* Recent encrypted blob transfers */}
+      {recentFiles.length > 0 ? (
+        <section aria-label="Recent encrypted transfers" className="flex flex-col gap-3 pt-2">
+          <Separator className="bg-white/10" />
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-foreground">
+              Recent encrypted transfers
+            </h2>
+            <span className="text-xs text-muted-foreground">
+              Opaque ciphertext only · auto-deleted on receipt or 60d inactivity
+            </span>
+          </div>
+          <div className="flex flex-col gap-2">
+            {recentFiles.slice(0, 12).map((file) => (
+              <div
+                key={file.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/8 bg-[#050507] px-4 py-2.5 text-xs"
+              >
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="font-mono text-[11px] text-foreground">
+                    {file.id}
+                  </span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {formatBytes(file.sizeBytes)}
+                  </span>
+                  {file.storageProviderName ? (
+                    <span className="truncate text-zinc-300">
+                      → {file.storageProviderName}
+                      {file.routingScore !== null
+                        ? ` (${file.routingScore.toFixed(0)})`
+                        : ""}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-3">
+                  {file.uploadThroughputBps ? (
+                    <span className="tabular-nums text-[11px] text-muted-foreground">
+                      {formatSpeed(file.uploadThroughputBps)}
+                    </span>
+                  ) : null}
+                  <span className="capitalize text-[11px] text-zinc-300">
+                    {file.status === "deleted" && file.deleteReason
+                      ? file.deleteReason.replaceAll("_", " ")
+                      : file.status}
+                  </span>
+                  {file.status === "failed" ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onPress={async () => {
+                        const r = await fetch(
+                          `/api/admin/storage/files/${encodeURIComponent(file.id)}/retry`,
+                          { method: "POST" }
+                        );
+                        if (r.ok) {
+                          toast.success(`Retrying ${file.id}`);
+                          void loadFiles();
+                        } else {
+                          toast.error("Retry failed.");
+                        }
+                      }}
+                      className="h-6 rounded-full border-white/12 px-2.5 text-[11px]"
+                    >
+                      Retry
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
 
       {/* Credential setup reference */}
       <section aria-label="Setup guide" className="flex flex-col gap-4 pt-2">

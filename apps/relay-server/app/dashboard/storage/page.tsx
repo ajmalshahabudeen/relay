@@ -4,11 +4,11 @@ import { Skeleton } from "@workspace/ui/components/skeleton";
 import { StorageView } from "@/components/dashboard/storage/storage-view";
 import { requireAdminSession } from "@/lib/auth-session";
 import { callInternalApi } from "@/lib/internal-api";
-import type { StorageListResponse } from "@/lib/storage-types";
+import type { RelayFileItem, StorageListResponse } from "@/lib/storage-types";
 
 export const metadata: Metadata = {
   title: "Storage",
-  description: "Connect persistent storage backends for Relay chats.",
+  description: "Unlimited auto-routed storage pool for encrypted Relay files.",
 };
 
 const EMPTY_STORAGE: StorageListResponse = {
@@ -27,10 +27,14 @@ const EMPTY_STORAGE: StorageListResponse = {
 
 async function StorageContent() {
   await requireAdminSession();
-  const res = await callInternalApi<StorageListResponse>("/internal/storage");
+  const [res, filesRes] = await Promise.all([
+    callInternalApi<StorageListResponse>("/internal/storage"),
+    callInternalApi<{ files: RelayFileItem[] }>("/internal/media/files?limit=25"),
+  ]);
   return (
     <StorageView
       initialData={res.ok ? res.data : EMPTY_STORAGE}
+      initialFiles={filesRes.ok ? filesRes.data.files : []}
       initialError={res.ok ? null : res.error}
     />
   );

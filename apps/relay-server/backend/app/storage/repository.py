@@ -24,9 +24,11 @@ def list_storage_providers() -> list[dict[str, Any]]:
                 SELECT
                     id, name, provider, "isEnabled", "isDefault", status, "lastError",
                     "publicMeta", "usedBytes", "totalBytes", "objectCount",
-                    "lastLatencyMs", "lastCheckedAt", "createdById", "createdAt", "updatedAt"
+                    "lastLatencyMs", "avgThroughputBps", "successCount", "failureCount",
+                    "consecutiveFailures", "circuitOpenUntil", "isTelegramPremium",
+                    "lastCheckedAt", "createdById", "createdAt", "updatedAt"
                 FROM public."storageProvider"
-                ORDER BY "isDefault" DESC, "createdAt" DESC
+                ORDER BY "createdAt" DESC
                 """
             )
             rows = cur.fetchall()
@@ -38,11 +40,15 @@ def get_storage_row(provider_id: str, include_secret: bool = False) -> dict[str,
     cols = (
         'id, name, provider, "isEnabled", "isDefault", status, "lastError", '
         '"encryptedConfig", "publicMeta", "usedBytes", "totalBytes", "objectCount", '
-        '"lastLatencyMs", "lastCheckedAt", "createdById", "createdAt", "updatedAt"'
+        '"lastLatencyMs", "avgThroughputBps", "successCount", "failureCount", '
+        '"consecutiveFailures", "circuitOpenUntil", "isTelegramPremium", '
+        '"lastCheckedAt", "createdById", "createdAt", "updatedAt"'
         if include_secret
         else 'id, name, provider, "isEnabled", "isDefault", status, "lastError", '
         '"publicMeta", "usedBytes", "totalBytes", "objectCount", '
-        '"lastLatencyMs", "lastCheckedAt", "createdById", "createdAt", "updatedAt"'
+        '"lastLatencyMs", "avgThroughputBps", "successCount", "failureCount", '
+        '"consecutiveFailures", "circuitOpenUntil", "isTelegramPremium", '
+        '"lastCheckedAt", "createdById", "createdAt", "updatedAt"'
     )
     with psycopg.connect(settings.psycopg_database_url, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
@@ -150,6 +156,7 @@ def update_storage_provider(
     object_count: int | None = None,
     last_latency_ms: int | None = None,
     last_checked_at: datetime | None = None,
+    is_telegram_premium: bool | None = None,
 ) -> dict[str, Any] | None:
     settings = get_settings()
     now = _utcnow()
@@ -194,6 +201,9 @@ def update_storage_provider(
     if last_checked_at is not None:
         updates.append('"lastCheckedAt" = %s')
         params.append(last_checked_at)
+    if is_telegram_premium is not None:
+        updates.append('"isTelegramPremium" = %s')
+        params.append(is_telegram_premium)
 
     params.append(provider_id)
 
@@ -212,7 +222,9 @@ def update_storage_provider(
                 RETURNING
                     id, name, provider, "isEnabled", "isDefault", status, "lastError",
                     "publicMeta", "usedBytes", "totalBytes", "objectCount",
-                    "lastLatencyMs", "lastCheckedAt", "createdById", "createdAt", "updatedAt"
+                    "lastLatencyMs", "avgThroughputBps", "successCount", "failureCount",
+                    "consecutiveFailures", "circuitOpenUntil", "isTelegramPremium",
+                    "lastCheckedAt", "createdById", "createdAt", "updatedAt"
                 """,
                 params,
             )

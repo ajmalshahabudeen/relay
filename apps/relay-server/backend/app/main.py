@@ -9,9 +9,9 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import psycopg
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from app.broker import create_redis_client, get_job_state, save_job_state
@@ -31,8 +31,17 @@ from app.recovery import (
     restore_postgres_from_backup,
     restore_redis_from_backup,
 )
+from app.storage.files_repository import (
+    create_staged_file,
+    get_files_summary,
+    get_relay_file_row,
+    list_recent_files,
+    touch_recipient_activity,
+    update_relay_file,
+)
 from app.storage.models import (
     GDriveStorageCreateRequest,
+    MediaAckRequest,
     R2StorageCreateRequest,
     S3StorageCreateRequest,
     StorageUpdateRequest,
@@ -42,7 +51,9 @@ from app.storage.models import (
     TelegramVerifyCodeRequest,
     TelegramVerifyPasswordRequest,
 )
+from app.storage.orchestrator import sweep_expired_and_orphans
 from app.storage.providers import (
+    download_blob_from_provider,
     list_bucket_objects,
     probe_gdrive_storage,
     probe_r2_storage,
@@ -64,10 +75,19 @@ from app.storage.repository import (
     list_storage_providers,
     update_storage_provider,
 )
+from app.storage.router import get_inflight_map, get_routing_snapshot, score_candidates
+from app.storage.spool import (
+    delete_spool_file,
+    get_spool_stats,
+    make_temp_download_path,
+    stage_stream_to_spool,
+)
 from app.tasks import (
     backup_database_task,
     backup_redis_task,
+    delete_cloud_file_task,
     ping_task,
+    upload_staged_file_task,
 )
 
 settings = get_settings()
@@ -527,9 +547,27 @@ def trigger_repair(body: RepairRequest) -> JSONResponse:
 @app.get("/internal/storage", dependencies=[Depends(require_ops_token)])
 async def storage_list() -> dict[str, Any]:
     items = await asyncio.to_thread(list_storage_providers)
+    inflight = await asyncio.to_thread(get_inflight_map, [it["id"] for it in items])
+    routing = score_candidates(items, file_size_bytes=10 * 1024 * 1024, inflight_map=inflight)
+    spool = await asyncio.to_thread(get_spool_stats)
+    files_summary = await asyncio.to_thread(get_files_summary)
     return {
         "items": items,
         "summary": compute_storage_summary(items),
+        "routing": routing,
+        "spool": spool,
+        "filesSummary": files_summary,
+    }
+
+
+@app.get("/internal/storage/routing", dependencies=[Depends(require_ops_token)])
+async def storage_routing_plan(
+    size_bytes: int = Query(default=10 * 1024 * 1024, ge=1),
+) -> dict[str, Any]:
+    candidates = await asyncio.to_thread(get_routing_snapshot, size_bytes)
+    return {
+        "fileSizeBytes": str(size_bytes),
+        "candidates": candidates,
     }
 
 
@@ -921,6 +959,7 @@ async def storage_update(provider_id: str, body: StorageUpdateRequest) -> dict[s
         config=new_cfg,
         total_bytes=new_total,
         set_total_bytes=set_total,
+        is_telegram_premium=body.isTelegramPremium,
     )
     await realtime_hub.publish_event(
         "storage.changed", {"op": "UPDATE", "id": provider_id, "provider": row["provider"]}
@@ -1077,3 +1116,198 @@ async def storage_delete(
         "storage.changed", {"op": "DELETE", "id": provider_id, "provider": row["provider"]}
     )
     return {"ok": True, "id": provider_id}
+
+
+# ---------------------------------------------------------------------------
+# Opaque Encrypted Media Staging, Smart Parallel Dispatch & Auto-Deletion
+# ---------------------------------------------------------------------------
+
+
+@app.get("/internal/media/files", dependencies=[Depends(require_ops_token)])
+async def media_list_files(limit: int = Query(default=40, ge=1, le=200)) -> dict[str, Any]:
+    files = await asyncio.to_thread(list_recent_files, limit)
+    summary = await asyncio.to_thread(get_files_summary)
+    spool = await asyncio.to_thread(get_spool_stats)
+    return {
+        "files": files,
+        "summary": summary,
+        "spool": spool,
+    }
+
+
+@app.post("/internal/media/upload", status_code=202, dependencies=[Depends(require_ops_token)])
+async def media_upload_encrypted_blob(
+    request: Request,
+    recipient_id: str = Query(..., min_length=1, max_length=128),
+    sender_id: str | None = Query(default=None, max_length=128),
+    expected_sha256: str | None = Query(default=None, max_length=128),
+    sync_dispatch: bool = Query(default=False),
+) -> dict[str, Any]:
+    """
+    Accepts an opaque client-encrypted binary blob stream, stages it temporarily
+    inside the Docker spool volume (`/spool/incoming`), records metadata in
+    PostgreSQL, and dispatches it via Dramatiq to the highest-scoring healthy
+    cloud storage. The temp spool file is deleted immediately after cloud upload.
+    """
+    file_id = f"fl_{uuid.uuid4().hex[:18]}"
+    try:
+        staged = await stage_stream_to_spool(file_id, request.stream())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if expected_sha256 and expected_sha256.strip().lower() != staged["ciphertextSha256"].lower():
+        delete_spool_file(staged["spoolPath"])
+        raise HTTPException(
+            status_code=400,
+            detail="Ciphertext SHA-256 mismatch; staged upload discarded.",
+        )
+
+    item = await asyncio.to_thread(
+        create_staged_file,
+        file_id=file_id,
+        sender_id=sender_id,
+        recipient_id=recipient_id,
+        size_bytes=staged["sizeBytes"],
+        ciphertext_sha256=staged["ciphertextSha256"],
+        spool_path=staged["spoolPath"],
+    )
+    await realtime_hub.publish_event(
+        "files.changed", {"op": "INSERT", "id": file_id, "status": "staged"}
+    )
+
+    if sync_dispatch:
+        from app.storage.orchestrator import dispatch_staged_file
+
+        result = await dispatch_staged_file(file_id)
+        return {"file": result.get("file") or item, "dispatch": result}
+
+    try:
+        upload_staged_file_task.send(file_id)
+    except Exception as exc:
+        logger.warning("Failed enqueueing upload_staged_file_task for %s: %s", file_id, exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Background upload queue unavailable; file remains staged in spool.",
+        ) from exc
+
+    return {"file": item, "queued": True}
+
+
+@app.post("/internal/media/{file_id}/retry", status_code=202, dependencies=[Depends(require_ops_token)])
+async def media_retry_upload(file_id: str) -> dict[str, Any]:
+    row = await asyncio.to_thread(get_relay_file_row, file_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found.")
+    if row["status"] == "stored":
+        return {"ok": True, "alreadyStored": True}
+    if not row.get("spoolPath"):
+        raise HTTPException(
+            status_code=400,
+            detail="Temporary spool file is no longer available to retry.",
+        )
+    upload_staged_file_task.send(file_id)
+    return {"ok": True, "queued": True, "fileId": file_id}
+
+
+@app.get("/internal/media/{file_id}/download", dependencies=[Depends(require_ops_token)])
+async def media_download_encrypted_blob(
+    file_id: str,
+    background_tasks: BackgroundTasks,
+    recipient_id: str | None = Query(default=None),
+):
+    row = await asyncio.to_thread(get_relay_file_row, file_id)
+    if not row or row["status"] != "stored":
+        raise HTTPException(status_code=404, detail="Stored encrypted file not found.")
+    if recipient_id and row["recipientId"] != recipient_id:
+        raise HTTPException(status_code=403, detail="Recipient mismatch.")
+
+    provider_id = row.get("storageProviderId")
+    remote_key = row.get("remoteKey")
+    if not provider_id or not remote_key:
+        raise HTTPException(status_code=404, detail="Cloud object reference missing.")
+
+    loaded = await asyncio.to_thread(get_storage_config, provider_id)
+    if not loaded:
+        raise HTTPException(status_code=404, detail="Assigned storage provider no longer exists.")
+    provider_row, cfg = loaded
+    raw_meta = row.get("remoteMeta")
+    remote_meta = json.loads(raw_meta) if isinstance(raw_meta, str) and raw_meta.strip() else {}
+
+    dest_path = make_temp_download_path(file_id)
+    try:
+        await download_blob_from_provider(
+            provider_row["provider"],
+            cfg,
+            remote_key=str(remote_key),
+            remote_meta=remote_meta,
+            dest_path=str(dest_path),
+        )
+    except Exception as exc:
+        delete_spool_file(str(dest_path))
+        raise HTTPException(status_code=502, detail=f"Failed fetching from cloud storage: {exc}") from exc
+
+    # Fetching counts as recipient activity, resetting the 60-day inactivity clock.
+    await asyncio.to_thread(touch_recipient_activity, row["recipientId"])
+    background_tasks.add_task(delete_spool_file, str(dest_path))
+    return FileResponse(
+        path=str(dest_path),
+        media_type="application/octet-stream",
+        filename=f"{file_id}.enc",
+        headers={"X-Relay-Ciphertext-Sha256": str(row["ciphertextSha256"])},
+    )
+
+
+@app.post("/internal/media/{file_id}/ack", dependencies=[Depends(require_ops_token)])
+async def media_ack_received(file_id: str, body: MediaAckRequest) -> dict[str, Any]:
+    """
+    Condition 2 automatic cloud deletion: once the receiver client confirms it
+    downloaded, decrypted, and persisted the file locally on-device, delete the
+    encrypted blob from cloud storage and reset the receiver's 60-day clock.
+    """
+    row = await asyncio.to_thread(get_relay_file_row, file_id)
+    if not row:
+        raise HTTPException(status_code=404, detail="File not found.")
+    if row["recipientId"] != body.recipientId:
+        raise HTTPException(status_code=403, detail="Recipient mismatch.")
+    if (
+        body.ciphertextSha256
+        and body.ciphertextSha256.strip().lower() != str(row["ciphertextSha256"]).lower()
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Ciphertext SHA-256 verification failed; cloud copy retained.",
+        )
+
+    now = datetime.now(UTC)
+    await asyncio.to_thread(
+        update_relay_file,
+        file_id,
+        receipt_status="confirmed",
+        received_at=now,
+    )
+    touched = await asyncio.to_thread(touch_recipient_activity, body.recipientId)
+
+    try:
+        delete_cloud_file_task.send(file_id, "receiver_confirmed")
+    except Exception as exc:
+        logger.warning("Failed enqueueing delete_cloud_file_task for %s: %s", file_id, exc)
+        from app.storage.orchestrator import delete_cloud_file
+
+        res = await delete_cloud_file(file_id, reason="receiver_confirmed")
+        return {"ok": res.get("ok", False), "deletedSync": True, "touchedPending": touched}
+
+    return {"ok": True, "queuedDelete": True, "touchedPending": touched}
+
+
+@app.post(
+    "/internal/media/recipient/{recipient_id}/heartbeat",
+    dependencies=[Depends(require_ops_token)],
+)
+async def media_recipient_heartbeat(recipient_id: str) -> dict[str, Any]:
+    touched = await asyncio.to_thread(touch_recipient_activity, recipient_id)
+    return {"ok": True, "recipientId": recipient_id, "touchedFiles": touched}
+
+
+@app.post("/internal/media/sweep", dependencies=[Depends(require_ops_token)])
+async def media_trigger_sweep() -> dict[str, Any]:
+    return await sweep_expired_and_orphans()
