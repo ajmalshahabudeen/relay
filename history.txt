@@ -53,3 +53,22 @@
     - `bun run lint --filter=web` — exit 0.
     - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
     - Inspected compiled `.next/static/chunks/*.css` and confirmed both `-webkit-backdrop-filter` and standard `backdrop-filter` are emitted for `.relay-glass`, `.relay-glass-subtle`, and `.relay-glass-deep`.
+
+[2026-12-25]
+- Request: Fix width mismatch between the header and the body content (match header width to body or make it smaller).
+- Root cause: `apps/web/components/site-header.tsx` applied `inset-x-3 sm:inset-x-4 md:inset-x-6` outside `max-w-360` (`1440px`), making the header 48px wider (`1440px`) than the body islands in `landing-page.tsx` (`max-w-[1440px]` with `p-3 sm:p-4 md:p-6` inside = `1392px` on `md+`).
+- Actions:
+  - Updated `apps/web/components/site-header.tsx` to `fixed inset-x-0 top-3 z-40 sm:top-4 md:top-6` with inner `mx-auto flex w-full max-w-[1440px] flex-col gap-2 px-3 sm:px-4 md:px-6` so header, mobile menu, and all body sections share the exact same width at every viewport size.
+  - Updated `apps/web/components/docs.md`.
+  - Verified:
+    - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
+    - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
+
+[2026-12-25]
+- Request: Make the floating header smaller than the body content ("why don't we make it smaller?").
+- Actions:
+  - Updated `apps/web/components/site-header.tsx` inner wrapper from `max-w-[1440px] px-3 sm:px-4 md:px-6` to a compact centered `max-w-3xl px-3 sm:px-4 lg:px-0` (`768px` pill floating cleanly over the wider `1440px` body islands while keeping side gutters at `768px` tablet widths).
+  - Updated `apps/web/components/docs.md`.
+  - Verified:
+    - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
+    - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).

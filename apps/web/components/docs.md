@@ -11,8 +11,8 @@ Client UI components powering the Relay landing page, smooth inertia scrolling, 
   - **Purpose**: Renders a detached, zero-background custom overlay scrollbar pill thumb on the right edge (`md+`), sized and positioned via GPU `translate3d` synced to Lenis/native scroll with pointer dragging, invisible track click-to-jump, idle fade-out, and lime hover/active state.
   - **How it was created**: Created on 2026-12-25.
 - `site-header.tsx`
-  - **Purpose**: Detached floating translucent blurred pill navbar (`top-3..6`, `inset-x-3..6`, switching from `.relay-glass-subtle` at top to `.relay-glass-deep` on scroll for readability) with Relay logo, 4 section anchors, GitHub `LinkButton`, frosted `@workspace/ui` `Dialog` for coming-soon release links & email contact, and a detached frosted mobile menu drawer.
-  - **How it was created**: Created on 2026-12-25; updated on 2026-12-25 to use `.relay-glass-deep`, remove the near-opaque dialog override, and brighten nav link contrast.
+  - **Purpose**: Compact detached floating translucent blurred pill navbar (`fixed inset-x-0 top-3..6`, centered `max-w-3xl` pill smaller than the `1440px` body islands; switching from `.relay-glass-subtle` at top to `.relay-glass-deep` on scroll for readability) with Relay logo, 4 section anchors, GitHub `LinkButton`, frosted `@workspace/ui` `Dialog` for coming-soon release links & email contact, and a detached frosted mobile menu drawer.
+  - **How it was created**: Created on 2026-12-25; updated on 2026-12-25 to use `.relay-glass-deep`, remove the near-opaque dialog override, brighten nav link contrast, and size the header as a compact centered `max-w-3xl` floating pill.
 - `hero-section.tsx`
   - **Purpose**: Full-viewport detached rounded hero island featuring monumental parallax `RELAY` and `E2EE` background typography, the `Messages moving between devices` `<h1>`, smooth-scroll CTA, GitHub button, and an interactive translucent blurred message-flow preview built with `@workspace/ui` `Tabs`, `Message`, `Bubble`, and `Kbd`.
   - **How it was created**: Created on 2026-12-25.
