@@ -4,6 +4,34 @@ import type { CallItem, ChatMessage, Conversation, StatusItem } from '@/types/re
 import { CREATE_SCHEMA_V1_SQL, DB_SCHEMA_VERSION, type RelayDatabaseAdapter } from './schema';
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+// Serializes all SQLite write transactions and mutations so concurrent calls from
+// refreshAll() / WebSocket events never trigger nested BEGIN or missing-COMMIT errors.
+let writeQueue: Promise<void> = Promise.resolve();
+
+async function runSerializedWrite<T>(task: (db: SQLite.SQLiteDatabase) => Promise<T>): Promise<T> {
+  const prev = writeQueue;
+  let release!: () => void;
+  writeQueue = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await prev;
+  try {
+    const db = await getDb();
+    return await task(db);
+  } finally {
+    release();
+  }
+}
+
+async function runSerializedTransaction(
+  task: (db: SQLite.SQLiteDatabase) => Promise<void>
+): Promise<void> {
+  await runSerializedWrite(async (db) => {
+    await db.withTransactionAsync(async () => {
+      await task(db);
+    });
+  });
+}
 
 async function getDb(): Promise<SQLite.SQLiteDatabase> {
   if (!dbPromise) {
@@ -96,14 +124,15 @@ export const relayDb: RelayDatabaseAdapter = {
   },
 
   async setSetting(key, value) {
-    const db = await getDb();
-    await db.runAsync(
-      `INSERT INTO kv_settings (key, value, updated_at) VALUES (?, ?, ?)
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
-      key,
-      value,
-      Date.now()
-    );
+    await runSerializedWrite(async (db) => {
+      await db.runAsync(
+        `INSERT INTO kv_settings (key, value, updated_at) VALUES (?, ?, ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        key,
+        value,
+        Date.now()
+      );
+    });
   },
 
   async getSyncCursor() {
@@ -116,19 +145,19 @@ export const relayDb: RelayDatabaseAdapter = {
   },
 
   async setSyncCursor(cursorSeq) {
-    const db = await getDb();
-    await db.runAsync(
-      `INSERT INTO sync_state (id, cursor_seq, last_sync_at) VALUES ('default', ?, ?)
-       ON CONFLICT(id) DO UPDATE SET cursor_seq = excluded.cursor_seq, last_sync_at = excluded.last_sync_at`,
-      cursorSeq,
-      Date.now()
-    );
+    await runSerializedWrite(async (db) => {
+      await db.runAsync(
+        `INSERT INTO sync_state (id, cursor_seq, last_sync_at) VALUES ('default', ?, ?)
+         ON CONFLICT(id) DO UPDATE SET cursor_seq = excluded.cursor_seq, last_sync_at = excluded.last_sync_at`,
+        cursorSeq,
+        Date.now()
+      );
+    });
   },
 
   async upsertConversations(items) {
     if (items.length === 0) return;
-    const db = await getDb();
-    await db.withTransactionAsync(async () => {
+    await runSerializedTransaction(async (db) => {
       for (const c of items) {
         await db.runAsync(
           `INSERT INTO conversations (
@@ -228,14 +257,14 @@ export const relayDb: RelayDatabaseAdapter = {
   },
 
   async updateDraft(conversationId, draft) {
-    const db = await getDb();
-    await db.runAsync('UPDATE conversations SET draft = ? WHERE id = ?', draft, conversationId);
+    await runSerializedWrite(async (db) => {
+      await db.runAsync('UPDATE conversations SET draft = ? WHERE id = ?', draft, conversationId);
+    });
   },
 
   async upsertMessages(items) {
     if (items.length === 0) return;
-    const db = await getDb();
-    await db.withTransactionAsync(async () => {
+    await runSerializedTransaction(async (db) => {
       for (const m of items) {
         await db.runAsync(
           `INSERT INTO messages (
@@ -297,22 +326,25 @@ export const relayDb: RelayDatabaseAdapter = {
   },
 
   async markMessageStarred(messageId, starred) {
-    const db = await getDb();
-    await db.runAsync('UPDATE messages SET starred = ? WHERE id = ?', starred ? 1 : 0, messageId);
+    await runSerializedWrite(async (db) => {
+      await db.runAsync('UPDATE messages SET starred = ? WHERE id = ?', starred ? 1 : 0, messageId);
+    });
   },
 
   async markMessageDeletedForMe(messageId) {
-    const db = await getDb();
-    await db.runAsync('UPDATE messages SET deleted_for_me = 1 WHERE id = ?', messageId);
+    await runSerializedWrite(async (db) => {
+      await db.runAsync('UPDATE messages SET deleted_for_me = 1 WHERE id = ?', messageId);
+    });
   },
 
   async markMessageViewed(messageId) {
-    const db = await getDb();
-    await db.runAsync(
-      'UPDATE messages SET viewed_at = ? WHERE id = ?',
-      new Date().toISOString(),
-      messageId
-    );
+    await runSerializedWrite(async (db) => {
+      await db.runAsync(
+        'UPDATE messages SET viewed_at = ? WHERE id = ?',
+        new Date().toISOString(),
+        messageId
+      );
+    });
   },
 
   async searchMessages(query, starredOnly = false) {
@@ -333,21 +365,23 @@ export const relayDb: RelayDatabaseAdapter = {
   },
 
   async enqueueOutbox(messageId, conversationId, payloadJson) {
-    const db = await getDb();
-    await db.runAsync(
-      `INSERT INTO outbox (message_id, conversation_id, payload_json, attempts, created_at)
-       VALUES (?, ?, ?, 0, ?)
-       ON CONFLICT(message_id) DO UPDATE SET attempts = attempts + 1, payload_json = excluded.payload_json`,
-      messageId,
-      conversationId,
-      payloadJson,
-      Date.now()
-    );
+    await runSerializedWrite(async (db) => {
+      await db.runAsync(
+        `INSERT INTO outbox (message_id, conversation_id, payload_json, attempts, created_at)
+         VALUES (?, ?, ?, 0, ?)
+         ON CONFLICT(message_id) DO UPDATE SET attempts = attempts + 1, payload_json = excluded.payload_json`,
+        messageId,
+        conversationId,
+        payloadJson,
+        Date.now()
+      );
+    });
   },
 
   async removeOutbox(messageId) {
-    const db = await getDb();
-    await db.runAsync('DELETE FROM outbox WHERE message_id = ?', messageId);
+    await runSerializedWrite(async (db) => {
+      await db.runAsync('DELETE FROM outbox WHERE message_id = ?', messageId);
+    });
   },
 
   async listOutbox() {
@@ -368,8 +402,7 @@ export const relayDb: RelayDatabaseAdapter = {
 
   async upsertStatuses(items) {
     if (items.length === 0) return;
-    const db = await getDb();
-    await db.withTransactionAsync(async () => {
+    await runSerializedTransaction(async (db) => {
       for (const s of items) {
         await db.runAsync(
           `INSERT INTO status_updates (
@@ -424,8 +457,7 @@ export const relayDb: RelayDatabaseAdapter = {
 
   async upsertCalls(items) {
     if (items.length === 0) return;
-    const db = await getDb();
-    await db.withTransactionAsync(async () => {
+    await runSerializedTransaction(async (db) => {
       for (const c of items) {
         await db.runAsync(
           `INSERT INTO call_logs (
@@ -487,15 +519,16 @@ export const relayDb: RelayDatabaseAdapter = {
   },
 
   async clearAllData() {
-    const db = await getDb();
-    await db.execAsync(`
-      DELETE FROM messages;
-      DELETE FROM conversations;
-      DELETE FROM outbox;
-      DELETE FROM status_updates;
-      DELETE FROM call_logs;
-      DELETE FROM users_cache;
-      DELETE FROM sync_state;
-    `);
+    await runSerializedTransaction(async (db) => {
+      await db.execAsync(`
+        DELETE FROM messages;
+        DELETE FROM conversations;
+        DELETE FROM outbox;
+        DELETE FROM status_updates;
+        DELETE FROM call_logs;
+        DELETE FROM users_cache;
+        DELETE FROM sync_state;
+      `);
+    });
   },
 };

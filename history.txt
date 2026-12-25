@@ -457,3 +457,14 @@
   - Updated `apps/relay-server/docs.md`.
 - Verified:
   - Markdown-only edit; no runtime/source files changed.
+
+
+[2026-12-25]
+- Request: Fix `expo-sqlite` runtime errors seen in `bun expo start` (`cannot start a transaction within a transaction` / `cannot commit - no transaction is active`).
+- Root cause: `apps/relay/src/db/database.ts` invoked `db.withTransactionAsync()` directly on the shared `relay.db` connection without serialization. Concurrent calls (such as `refreshAll()` running `Promise.all` across conversations, statuses, and calls while WebSocket events upsert messages) overlapped `BEGIN`/`COMMIT` statements.
+- Actions:
+  - Added promise-chain `runSerializedWrite()` and `runSerializedTransaction()` helpers in `apps/relay/src/db/database.ts` and routed all write mutations and transactions (`setSetting`, `setSyncCursor`, `upsertConversations`, `updateDraft`, `upsertMessages`, `markMessage*`, `enqueueOutbox`, `removeOutbox`, `upsertStatuses`, `upsertCalls`, `clearAllData`) through the queue.
+  - Updated `apps/relay/src/db/docs.md`.
+- Verified:
+  - Mocked `expo-sqlite` concurrency stress test firing 6 simultaneous writes/transactions (plus post-error queue recovery check) passed (`SQLITE_SERIALIZATION_OK { maxConcurrentTx: 1 }`).
+  - `apps/relay` `bunx tsc --noEmit` passed (`exit 0`).
