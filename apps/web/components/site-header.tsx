@@ -50,7 +50,14 @@ export function SiteHeader() {
   }
 
   return (
-    <header className="pointer-events-none fixed inset-x-0 top-6 z-40 sm:top-8 md:top-10">
+    <header
+      className={[
+        "pointer-events-none fixed inset-x-0 top-3 z-40 transition-transform duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none sm:top-4 md:top-6",
+        scrolled
+          ? "translate-y-0 delay-100"
+          : "translate-y-3 delay-75 sm:translate-y-4",
+      ].join(" ")}
+    >
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-2 px-3 sm:px-4 lg:px-0">
         <nav
           aria-label="Primary"

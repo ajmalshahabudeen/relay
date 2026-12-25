@@ -81,3 +81,12 @@
   - Verified:
     - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
     - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
+
+[2026-12-25]
+- Request: Animate the floating header's offset smoothly back up to its previous top position (`top-3 sm:top-4 md:top-6`) with a slight delay when scrolling down from the top of the hero section.
+- Actions:
+  - Updated `apps/web/components/site-header.tsx` to anchor `<header>` at `top-3 sm:top-4 md:top-6` and animate GPU `transform` (`translate-y-3 sm:translate-y-4 delay-75` at hero top → `translate-y-0 delay-100` when `scrolled`), with `duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none`.
+  - Updated `apps/web/components/docs.md`.
+  - Verified:
+    - `bun run lint --filter=web` — exit 0 (`@workspace/ui:lint` and `web:lint` both passed).
+    - `bun run build --filter=web` — exit 0 (all 7 routes statically prerendered).
