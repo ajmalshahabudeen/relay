@@ -7,17 +7,19 @@ import {
   Copy,
   Crown,
   LogOut,
+  Share2,
   Shield,
   Timer,
   Trash2,
 } from 'lucide-react-native';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, Share, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RelayAvatar } from '@/components/avatar';
 import { InviteMatrix } from '@/components/qr-matrix';
 import { Brand, Fonts, Radii } from '@/constants/theme';
+import { buildGroupInviteLink } from '@/lib/deep-link';
 import {
   formatDisappearingLabel,
   getConversationDisplayTitle,
@@ -126,24 +128,39 @@ export default function ChatInfoScreen() {
 
       {isGroup && conv.inviteCode ? (
         <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, alignItems: 'center', gap: 12 }]}>
-          <Text style={[styles.cardTitle, { color: palette.text }]}>Group invite code</Text>
-          <InviteMatrix value={conv.inviteCode} size={140} />
-          <Pressable
-            onPress={async () => {
-              await Clipboard.setStringAsync(conv.inviteCode || '');
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            }}
-            style={[styles.copyPill, { backgroundColor: palette.accentSoft }]}>
-            {copied ? (
-              <Check size={14} color={palette.accentText} />
-            ) : (
-              <Copy size={14} color={palette.accentText} />
-            )}
-            <Text style={{ color: palette.accentText, fontFamily: Fonts.mono, fontWeight: '800', fontSize: 13 }}>
-              {conv.inviteCode}
-            </Text>
-          </Pressable>
+          <Text style={[styles.cardTitle, { color: palette.text }]}>Group invite link</Text>
+          <InviteMatrix value={buildGroupInviteLink(conv.inviteCode)} size={140} />
+          <View style={styles.inviteActionRow}>
+            <Pressable
+              onPress={async () => {
+                await Clipboard.setStringAsync(conv.inviteCode || '');
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+              style={[styles.copyPill, { backgroundColor: palette.accentSoft }]}>
+              {copied ? (
+                <Check size={14} color={palette.accentText} />
+              ) : (
+                <Copy size={14} color={palette.accentText} />
+              )}
+              <Text style={{ color: palette.accentText, fontFamily: Fonts.mono, fontWeight: '800', fontSize: 13 }}>
+                {conv.inviteCode}
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                const link = buildGroupInviteLink(conv.inviteCode || '');
+                void Share.share({
+                  message: `Join "${title}" on Relay: ${link}`,
+                }).catch(() => {});
+              }}
+              style={[styles.copyPill, { backgroundColor: Brand.lime }]}>
+              <Share2 size={14} color={Brand.limeInk} strokeWidth={2.4} />
+              <Text style={{ color: Brand.limeInk, fontWeight: '800', fontSize: 13 }}>
+                Share link
+              </Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
 
@@ -248,6 +265,12 @@ const styles = StyleSheet.create({
   cardTitle: { fontSize: 14, fontWeight: '800' },
   segRow: { flexDirection: 'row', borderRadius: Radii.pill, padding: 4, gap: 4 },
   segBtn: { flex: 1, alignItems: 'center', paddingVertical: 8, borderRadius: Radii.pill },
+  inviteActionRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: 8,
+  },
   copyPill: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -87,6 +87,7 @@ type RelayContextValue = {
   prefs: NotificationPrefs;
   updatePrefs: (patch: Partial<NotificationPrefs>) => Promise<void>;
   banners: InAppBanner[];
+  pushBanner: (banner: Omit<InAppBanner, 'id' | 'createdAt'>) => void;
   dismissBanner: (id: string) => void;
   activeCall: ActiveCallSignal | null;
   clearActiveCall: () => void;
@@ -1435,6 +1436,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       prefs,
       updatePrefs,
       banners,
+      pushBanner,
       dismissBanner,
       activeCall,
       clearActiveCall,
@@ -1490,6 +1492,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       onlineUserIds,
       pingWsNow,
       prefs,
+      pushBanner,
       reconnectWs,
       refreshAll,
       refreshCalls,

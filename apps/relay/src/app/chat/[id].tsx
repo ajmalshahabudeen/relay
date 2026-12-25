@@ -14,7 +14,9 @@ import {
   Copy,
   Edit3,
   Eye,
+  FileAudio,
   FileText,
+  Film,
   Image as ImageIcon,
   Mic,
   Pause,
@@ -56,6 +58,7 @@ import { MessageTicks } from '@/components/message-ticks';
 import { Brand, Fonts, Radii } from '@/constants/theme';
 import { relayDb } from '@/db/database';
 import { relayFetch } from '@/lib/api-client';
+import { deepLinkToInternalHref, parseRelayDeepLink } from '@/lib/deep-link';
 import {
   extractFirstUrl,
   formatBytes,
@@ -123,7 +126,15 @@ function RichBody({
           return (
             <Text
               key={i}
-              onPress={() => void Linking.openURL(seg.value).catch(() => {})}
+              onPress={() => {
+                const parsed = parseRelayDeepLink(seg.value);
+                const internalHref = deepLinkToInternalHref(parsed);
+                if (internalHref) {
+                  router.push(internalHref);
+                  return;
+                }
+                void Linking.openURL(seg.value).catch(() => {});
+              }}
               style={{ color: accentColor, textDecorationLine: 'underline' }}>
               {seg.value}
             </Text>
@@ -641,19 +652,47 @@ export default function ChatScreen() {
                   <RichBody text={item.body} color={bubbleText} accentColor={palette.accentText} />
                 ) : null}
               </View>
+            ) : (item.kind === 'video' || item.kind === 'audio') && attachment ? (
+              <View style={{ gap: 6 }}>
+                <View style={styles.docBox}>
+                  <View style={[styles.docIcon, { backgroundColor: palette.accentSoft }]}>
+                    {item.kind === 'video' ? (
+                      <Film size={18} color={palette.accentText} />
+                    ) : (
+                      <FileAudio size={18} color={palette.accentText} />
+                    )}
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={[styles.docTitle, { color: bubbleText }]}>
+                      {attachment.fileName}
+                    </Text>
+                    <Text style={[styles.metaLabel, { color: palette.textMuted }]}>
+                      {formatBytes(attachment.sizeBytes)} · {item.kind === 'video' ? 'Video' : 'Audio'}
+                    </Text>
+                  </View>
+                </View>
+                {item.body ? (
+                  <RichBody text={item.body} color={bubbleText} accentColor={palette.accentText} />
+                ) : null}
+              </View>
             ) : item.kind === 'document' && attachment ? (
-              <View style={styles.docBox}>
-                <View style={[styles.docIcon, { backgroundColor: palette.accentSoft }]}>
-                  <FileText size={18} color={palette.accentText} />
+              <View style={{ gap: 6 }}>
+                <View style={styles.docBox}>
+                  <View style={[styles.docIcon, { backgroundColor: palette.accentSoft }]}>
+                    <FileText size={18} color={palette.accentText} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text numberOfLines={1} style={[styles.docTitle, { color: bubbleText }]}>
+                      {attachment.fileName}
+                    </Text>
+                    <Text style={[styles.metaLabel, { color: palette.textMuted }]}>
+                      {formatBytes(attachment.sizeBytes)} · Saved on device
+                    </Text>
+                  </View>
                 </View>
-                <View style={{ flex: 1 }}>
-                  <Text numberOfLines={1} style={[styles.docTitle, { color: bubbleText }]}>
-                    {attachment.fileName}
-                  </Text>
-                  <Text style={[styles.metaLabel, { color: palette.textMuted }]}>
-                    {formatBytes(attachment.sizeBytes)} · Saved on device
-                  </Text>
-                </View>
+                {item.body && item.body !== attachment.fileName ? (
+                  <RichBody text={item.body} color={bubbleText} accentColor={palette.accentText} />
+                ) : null}
               </View>
             ) : item.kind === 'contact' && attachment ? (
               <View style={styles.docBox}>

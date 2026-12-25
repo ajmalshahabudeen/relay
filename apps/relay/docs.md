@@ -4,11 +4,11 @@ Expo SDK 58 (React Native 0.88 / Expo Router) WhatsApp-like private messenger cl
 
 ## Files
 
-- `app.json` — Expo config with Relay icons, splash screen, `expo-secure-store`, `expo-sqlite`, `expo-audio`, and `expo-build-properties` (`android.minSdkVersion: 27`, `android.compileSdkVersion: 37`, `android.targetSdkVersion: 37`) plugins, and iOS local network / camera / mic / photos permissions (`NSLocalNetworkUsageDescription`, `NSAllowsLocalNetworking`). Updated on 2026-12-25.
+- `app.json` — Expo config with Relay icons, splash screen, `scheme: "relay"`, `ios.bundleIdentifier` / `android.package` (`app.relay.messenger`), `expo-secure-store`, `expo-sqlite`, `expo-audio`, `expo-build-properties` (`android.minSdkVersion: 27`, `android.compileSdkVersion: 37`, `android.targetSdkVersion: 37`), and `expo-sharing` (iOS Share Extension & Android `ACTION_SEND` / `ACTION_SEND_MULTIPLE` share intents) plugins, plus iOS local network / camera / mic / photos permissions (`NSLocalNetworkUsageDescription`, `NSAllowsLocalNetworking`). Updated on 2026-12-25.
 - `logo.png` — Source 2000×2000 RGBA Relay brand logo.
 - `specs.txt` — Product requirements specification for the private messenger.
 - `todo-file.md` — Recommended next steps, encryption/E2EE hardening roadmap, WebRTC/dev-build items, and acceptance test checklist for after testing. Created on 2026-12-25.
-- `package.json` — App dependencies (installed via `bunx @expo/agent-cli install` for SDK 58 / Expo Go compatibility; includes `expo-build-properties@~58.0.12`). Updated on 2026-12-25.
+- `package.json` — App dependencies (installed via `bunx @expo/agent-cli install` for SDK 58 / Expo Go compatibility; includes `expo-build-properties@~58.0.12` and `expo-sharing@~58.0.25`). Updated on 2026-12-25.
 - `tsconfig.json` — TypeScript configuration extending `expo/tsconfig.base`.
 - `AGENTS.md` / `README.md` / `LICENSE` / `.gitignore` / `scripts/reset-project.js` — Starter and Expo CLI files.
 
@@ -19,6 +19,7 @@ Expo SDK 58 (React Native 0.88 / Expo Router) WhatsApp-like private messenger cl
 - `src/components/` — Reusable glass, logo, avatar, ticks, QR matrix, signal pill, and overlay components. See [src/components/docs.md](./src/components/docs.md).
 - `src/providers/` — Theme (Device/Light/Dark), Android blur target ref, and unified Relay auth/sync/WebSocket provider. See [src/providers/docs.md](./src/providers/docs.md).
 - `src/db/` — Local SQLite database (`database.ts` native + `database.web.ts` fallback) and schema migrations. See [src/db/docs.md](./src/db/docs.md).
-- `src/lib/` — Private network scanner (port `38490`), API client, SecureStore wrapper, and formatters. See [src/lib/docs.md](./src/lib/docs.md).
+- `src/lib/` — Deep-link parsing/pending-intent store, shared-media persistence, private network scanner (port `38490`), API client, SecureStore wrapper, haptics, and formatters. See [src/lib/docs.md](./src/lib/docs.md).
+- `src/hooks/` — Cross-platform safe incoming share hook and starter theme/color-scheme hooks. See [src/hooks/docs.md](./src/hooks/docs.md).
 - `src/constants/` — Relay design tokens (`theme.ts`) matching `packages/ui`, `apps/web`, and `logo.png`.
 - `src/types/` — Shared TypeScript interfaces (`relay.ts`) and CSS module declarations (`css.d.ts`).

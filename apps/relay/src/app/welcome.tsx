@@ -48,6 +48,7 @@ import { GlassSurface } from '@/components/glass-surface';
 import { RelayLogoBadge, RelayWatermark } from '@/components/relay-logo';
 import { Brand, Fonts, Radii } from '@/constants/theme';
 import { relayFetch } from '@/lib/api-client';
+import { consumePendingDeepLink } from '@/lib/deep-link';
 import { isValidUsername } from '@/lib/format';
 import { hapticError, hapticSelection, hapticSuccess } from '@/lib/haptics';
 import {
@@ -518,7 +519,10 @@ export default function WelcomeScreen() {
       setWelcomeName(fullName.trim().split(/\s+/)[0] || username.trim());
       hapticSuccess();
       navigateStep('done');
-      setTimeout(() => router.replace('/(tabs)/chats'), 1350);
+      setTimeout(() => {
+        const pending = consumePendingDeepLink();
+        router.replace(pending ?? '/(tabs)/chats');
+      }, 1350);
       return;
     }
     if (step === 'login-username') {
@@ -548,7 +552,10 @@ export default function WelcomeScreen() {
       setWelcomeName(username.trim().replace(/^@/, ''));
       hapticSuccess();
       navigateStep('done');
-      setTimeout(() => router.replace('/(tabs)/chats'), 1250);
+      setTimeout(() => {
+        const pending = consumePendingDeepLink();
+        router.replace(pending ?? '/(tabs)/chats');
+      }, 1250);
     }
   };
 

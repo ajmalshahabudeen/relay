@@ -175,7 +175,7 @@ export type TextSegment = {
 
 export function parseRichMessage(input: string): TextSegment[] {
   if (!input) return [];
-  const tokenRe = /(https?:\/\/[^\s<>()]+|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)/g;
+  const tokenRe = /((?:https?|relay):\/\/[^\s<>()]+|`[^`]+`|\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)/g;
   const segments: TextSegment[] = [];
   let lastIndex = 0;
   let match: RegExpExecArray | null;
@@ -184,7 +184,7 @@ export function parseRichMessage(input: string): TextSegment[] {
       segments.push({ type: 'text', value: input.slice(lastIndex, match.index) });
     }
     const raw = match[0];
-    if (raw.startsWith('http://') || raw.startsWith('https://')) {
+    if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('relay://')) {
       segments.push({ type: 'url', value: raw });
     } else if (raw.startsWith('`') && raw.endsWith('`')) {
       segments.push({ type: 'code', value: raw.slice(1, -1) });

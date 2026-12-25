@@ -14,6 +14,7 @@ import {
   Moon,
   QrCode,
   Radar,
+  Share2,
   ShieldAlert,
   Smartphone,
   Sun,
@@ -26,6 +27,7 @@ import {
   Platform,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -41,6 +43,7 @@ import { InviteMatrix } from '@/components/qr-matrix';
 import { SignalDiagnosticsOverlay, SignalPill } from '@/components/signal-pill';
 import { BottomTabInset, Brand, Fonts, Radii } from '@/constants/theme';
 import { relayDb } from '@/db/database';
+import { buildUserInviteLink } from '@/lib/deep-link';
 import { hapticSelection } from '@/lib/haptics';
 import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
@@ -81,7 +84,9 @@ export default function SettingsScreen() {
   }, []);
 
   const blockedUsers = users.filter((u) => u.isBlocked);
-  const inviteCode = user?.username ? `relay://user/${user.username}` : `relay://id/${user?.id ?? ''}`;
+  const inviteCode = user?.username
+    ? buildUserInviteLink(user.username)
+    : buildUserInviteLink(user?.id ?? '', true);
 
   const themeOptions: { id: ThemeMode; label: string; Icon: typeof Sun }[] = [
     { id: 'system', label: `Device (${resolved})`, Icon: Smartphone },
@@ -527,6 +532,25 @@ export default function SettingsScreen() {
             <Text style={[styles.saveBtnText, { color: Brand.limeInk }]}>
               {copiedInvite ? 'Copied' : 'Copy invite link'}
             </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              void Share.share({
+                message: `Message me on Relay: ${inviteCode}`,
+              }).catch(() => {});
+            }}
+            style={[
+              styles.saveBtn,
+              {
+                backgroundColor: palette.backgroundElement,
+                borderColor: palette.borderStrong,
+                borderWidth: StyleSheet.hairlineWidth,
+                width: '100%',
+                marginTop: 0,
+              },
+            ]}>
+            <Share2 size={16} color={palette.text} />
+            <Text style={[styles.saveBtnText, { color: palette.text }]}>Share link</Text>
           </Pressable>
         </GlassSurface>
       </BlurredOverlay>

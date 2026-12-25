@@ -337,3 +337,26 @@
   - `bunx tsc --noEmit` in `apps/relay` — passed (exit 0). Note: `bunx @expo/agent-cli typecheck` failed with pre-existing Windows `tsc.exe` shim detection error.
   - `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
   - `bun run build --filter=relay` — exit 0 (no `build` task defined in `apps/relay/package.json`).
+
+
+[2026-12-25]
+- Request: Add deep linking in `apps/relay` for opening invite links, listing Relay in the OS share sheet when sharing from other apps, and full incoming share flow logic.
+- Actions:
+  - Checked Expo SDK 58 docs (`expo-sharing`, `linking/overview`, `linking/into-your-app`, `router/advanced/native-intent`, `expo-file-system` v58) and inspected `expo-sharing` plugin & web implementation (catching that `SharingNativeModule.web.ts` throws if `useIncomingShare()` is called on web, and that `ios.bundleIdentifier` is required when `ios.enabled: true`).
+  - Installed `expo-sharing@~58.0.25` via `bunx @expo/agent-cli install expo-sharing` (using `bun add`).
+  - Updated `apps/relay/app.json` with `ios.bundleIdentifier` and `android.package` (`app.relay.messenger`), and configured `expo-sharing` for both iOS Share Extension (`supportsText`, web URLs/pages, images, videos, files) and Android `ACTION_SEND` (`text/plain`, `image/*`, `video/*`, `audio/*`, `application/*`, `*/*`) + `ACTION_SEND_MULTIPLE` (`image/*`, `video/*`, `audio/*`, `application/*`, `*/*`).
+  - Added `src/lib/deep-link.ts` (pure parser supporting `relay://`, `exp://.../--/`, `https://...`, and relative paths for invites, users, chats, and `expo-sharing`; canonical outgoing link builders; strict `http(s)` server-hint validation; pending deep-link store surviving `/welcome` auth redirects).
+  - Added `src/lib/share-media.ts` (payload-to-message-kind mapping, text/URL extraction, Relay invite detection inside shared text, and persistent file copying into `Paths.document/shared-media` via `expo-file-system` v58 before clearing OS share cache).
+  - Added `src/hooks/use-incoming-share-safe.ts` and `use-incoming-share-safe.web.ts` so Web never throws.
+  - Added `src/app/+native-intent.ts` redirecting `relay://expo-sharing` → `/share`, invite/user/ID links → `/invite?...`, and chat links → `/chat/[id]`.
+  - Added `src/app/invite.tsx` (blurred-glass group & user invite resolver with already-joined, self, blocked, not-found, and explicit server-mismatch confirmation handling) plus alias redirect routes `invite/[code].tsx`, `join/[code].tsx`, `user/[username].tsx`, `u/[username].tsx`, and `id/[id].tsx`.
+  - Added `src/app/share.tsx` (full `Share to Relay` flow: media/file/text/link previews, quick-open banner for shared Relay invite links, editable text/captions, searchable multi-select Saved Notes / chats / contacts, persistent media copy before `clearSharedPayloads()`, single-chat open or multi-chat confirmation banner).
+  - Updated `src/providers/relay-provider.tsx` (exported `pushBanner`), `src/app/_layout.tsx` (registered routes and deferred unauthenticated deep links to `/welcome`), `src/app/welcome.tsx` (resumed pending deep link after login/register), `src/app/(tabs)/settings.tsx` and `src/app/chat/info/[id].tsx` (canonical `relay://` QR values and OS `Share.share` link buttons), `src/lib/format.ts` (matched `relay://` URLs), and `src/app/chat/[id].tsx` (in-app navigation on tapped `relay://` links plus compact video/audio cards and document caption rendering).
+  - Created `apps/relay/src/hooks/docs.md` and updated `docs.md` in `apps/relay`, `src/app`, `src/lib`, and `src/providers`.
+- Verified:
+  - `bunx expo config --type introspect --json` — confirmed `ACTION_VIEW` (`relay://`), `ACTION_SEND`, `ACTION_SEND_MULTIPLE`, `share_into_scheme=relay`, preserved `android.minSdkVersion=27` / `compileSdkVersion=37` / `targetSdkVersion=37`, and iOS `expo-sharing-extension` with `group.app.relay.messenger`.
+  - Unit tested `src/lib/deep-link.ts` via `bun -e` — 15/15 cases passed (including malformed inputs and `javascript:` server-hint rejection).
+  - `bunx tsc --noEmit` in `apps/relay` — passed (exit 0).
+  - `bunx expo export --platform web` (to scratch dir) — passed (exit 0; 3,834 SSR / 3,765 client modules bundled, including `invite`, `share`, and all alias routes).
+  - `bun run lint --filter=relay` — exit 1 (pre-existing: `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
+  - `bun run build --filter=relay` — exit 0 (no `build` task defined in `apps/relay/package.json`).

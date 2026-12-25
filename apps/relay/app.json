@@ -8,6 +8,7 @@
     "scheme": "relay",
     "userInterfaceStyle": "automatic",
     "ios": {
+      "bundleIdentifier": "app.relay.messenger",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "Relay scans your local private network on port 38490 to locate your self-hosted Relay server.",
         "NSAppTransportSecurity": {
@@ -19,6 +20,7 @@
       }
     },
     "android": {
+      "package": "app.relay.messenger",
       "adaptiveIcon": {
         "backgroundColor": "#A5FB2A",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -50,6 +52,40 @@
             "minSdkVersion": 27,
             "compileSdkVersion": 37,
             "targetSdkVersion": 37
+          }
+        }
+      ],
+      [
+        "expo-sharing",
+        {
+          "ios": {
+            "enabled": true,
+            "activationRule": {
+              "supportsText": true,
+              "supportsWebUrlWithMaxCount": 5,
+              "supportsWebPageWithMaxCount": 5,
+              "supportsImageWithMaxCount": 10,
+              "supportsMovieWithMaxCount": 5,
+              "supportsFileWithMaxCount": 10
+            }
+          },
+          "android": {
+            "enabled": true,
+            "singleShareMimeTypes": [
+              "text/plain",
+              "image/*",
+              "video/*",
+              "audio/*",
+              "application/*",
+              "*/*"
+            ],
+            "multipleShareMimeTypes": [
+              "image/*",
+              "video/*",
+              "audio/*",
+              "application/*",
+              "*/*"
+            ]
           }
         }
       ]
