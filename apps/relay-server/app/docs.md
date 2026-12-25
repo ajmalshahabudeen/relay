@@ -4,16 +4,15 @@ Next.js App Router pages, layout, pure-black theme styles, auth route group, pro
 
 ## Files & Purposes
 
-- `layout.tsx`: Root App Router layout matching `apps/web/app/layout.tsx`, locked to pure-black dark mode (`<html className="dark">`), loading `Manrope` (400–800) and `Geist_Mono`, importing `@workspace/ui/globals.css` and `./relay.css`, exporting `viewport` and concise `metadata` (`robots: { index: false, follow: false }` and Relay icons), and wrapping children in `AppProviders`. Updated on 2026-12-25.
-- `relay.css`: Pure-black theme overrides (`#000000` canvas, `#0c0c0e` card, `#a5fb2a` primary, `#0e0f13` primary-foreground, sidebar tokens, `:-webkit-autofill` / `:autofill` dark-input overrides keeping `#0a0a0c` fill and light text, and `.relay-glass` / `.relay-glass-subtle` / `.relay-glass-deep` with `-webkit-backdrop-filter` before `backdrop-filter`). Updated on 2026-12-25.
-- `page.tsx`: Minimal pure-black detached-island entry linking dynamically (behind `<Suspense>`) to first-time admin setup (`/register`), `/login`, or `/dashboard`, with quiet Health and Readiness footer links and no extra badges or tech-stack copy. Updated on 2026-12-25.
-- `globals.css`: Legacy starter stylesheet retained unused after migrating `layout.tsx` to `@workspace/ui/globals.css` + `./relay.css`.
+- `layout.tsx`: Root App Router layout matching `apps/web/app/layout.tsx`, locked to pure-black dark mode (`<html className="dark">`), loading `Manrope` (400–800) and `Geist_Mono`, importing `@workspace/ui/globals.css` and `./relay.css`, exporting `viewport` and concise `metadata`, and wrapping children in `AppProviders`.
+- `relay.css`: Pure-black theme overrides (`#000000`, `#0c0c0e`, `#a5fb2a`, `#0e0f13`), autofill dark-input overrides, and `.relay-glass*` blur utilities.
+- `page.tsx`: Minimal pure-black entry linking dynamically to `/register`, `/login`, or `/dashboard`.
+- `globals.css`: Legacy starter stylesheet retained unused.
 - `favicon.ico`: Relay site icon.
-- `(auth)/`: Route group for `/login`, `/register`, `/forgot-password`, and `/reset-password` (documented in `(auth)/docs.md`).
-- `dashboard/`: Protected admin console routes (`page.tsx`, `users/page.tsx`, `storage/page.tsx`) and layout (documented in `dashboard/docs.md`).
-- `api/auth/[...all]/route.ts`: Better Auth catch-all route handler exporting `{ GET, POST }` via `toNextJsHandler(auth)` from `@workspace/auth/next-js`. Created manually.
-- `api/ws-ticket/route.ts`: Admin-authenticated endpoint minting single-use Redis WebSocket tickets via FastAPI `/internal/ws/ticket` and returning dynamic `wsPort` / optional `wsUrlOverride`. Created manually on 2026-12-25.
-- `api/admin/users/`: Admin-gated REST API (`route.ts`, `[id]/route.ts`) listing/creating (email or username-only via Better Auth `auth.api.createUser`), viewing details, promoting/demoting, approving/suspending, and deleting users with self/last-admin safeguards and realtime event broadcast. Created manually on 2026-12-25.
-- `api/admin/storage/`: Admin-gated proxy API routes (`route.ts`, `[id]/route.ts`, `[id]/sync/route.ts`, `[id]/objects/route.ts`, `files/route.ts`, `files/[id]/retry/route.ts`, `routing/route.ts`, `sweep/route.ts`, `telegram/**`) forwarding to FastAPI `/internal/storage/**` and `/internal/media/**` with `X-Ops-Token`. Updated on 2026-12-25.
-- `api/health/route.ts`: Dynamic liveness endpoint (`GET /api/health`) using `await connection()` (Cache Components compatible) returning `200 OK` JSON with timestamp and uptime. Created manually.
-- `api/ready/route.ts`: Dynamic readiness endpoint (`GET /api/ready`) checking PostgreSQL (`SELECT 1` via `@workspace/db`) and FastAPI (`${INTERNAL_API_URL}/health`, default `http://api:38491/health`), returning `200` when healthy or `503` when degraded. Created manually.
+- `(auth)/`: Route group for `/login`, `/register`, `/forgot-password`, and `/reset-password`.
+- `dashboard/`: Protected admin console routes (`page.tsx`, `users/page.tsx`, `storage/page.tsx`) and layout.
+- `api/auth/[...all]/route.ts`: Better Auth catch-all handler.
+- `api/ws-ticket/route.ts`: Admin-authenticated endpoint minting single-use Redis WebSocket tickets.
+- `api/client/`: Authenticated private-messenger client REST API (`ws-ticket`, `me`, `users`, `blocks`, `blocks/[userId]`, `devices`, `devices/[sessionId]`, `conversations`, `conversations/[id]`, `conversations/[id]/members`, `conversations/[id]/messages`, `messages/[id]`, `messages/[id]/react`, `messages/[id]/poll-vote`, `receipts`, `sync`, `status`, `calls`) supporting cookie + `Authorization: Bearer` tokens, private-LAN CORS preflight, `!banned` + membership + block checks, idempotent client message IDs, and `MessageEvent.seq` cursor sync. Created on 2026-12-25.
+- `api/admin/users/` & `api/admin/storage/`: Admin-gated REST & FastAPI proxy routes.
+- `api/health/route.ts` & `api/ready/route.ts`: Dynamic liveness/readiness endpoints now emitting private-LAN CORS headers + `OPTIONS` handlers so Expo Web auto-scanner on port `38490` can probe cleanly. Updated on 2026-12-25.

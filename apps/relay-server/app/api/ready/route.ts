@@ -1,5 +1,6 @@
 import { prisma } from "@workspace/db";
-import { connection, NextResponse } from "next/server";
+import { connection } from "next/server";
+import { corsJson, corsPreflight } from "@/lib/cors";
 
 type CheckResult = {
   ok: boolean;
@@ -49,13 +50,18 @@ async function checkApi(): Promise<CheckResult> {
   }
 }
 
-export async function GET() {
+export async function OPTIONS(request: Request) {
+  return corsPreflight(request);
+}
+
+export async function GET(request: Request) {
   await connection();
 
   const [database, api] = await Promise.all([checkDatabase(), checkApi()]);
   const ok = database.ok && api.ok;
 
-  return NextResponse.json(
+  return corsJson(
+    request,
     {
       status: ok ? "ready" : "degraded",
       service: "relay-server-web",
@@ -65,11 +71,6 @@ export async function GET() {
         api,
       },
     },
-    {
-      status: ok ? 200 : 503,
-      headers: {
-        "Cache-Control": "no-store",
-      },
-    }
+    ok ? 200 : 503
   );
 }

@@ -77,6 +77,8 @@ const mobileTrustedOrigins = [
   "exps://**",
   "http://localhost:8081",
   "http://127.0.0.1:8081",
+  "http://192.168.*.*:8081",
+  "http://10.*.*.*:8081",
 ]
 
 const trustedOrigins = [
@@ -133,6 +135,43 @@ export const auth = betterAuth({
   database: prismaAdapter(prisma, {
     provider: "postgresql",
   }),
+  user: {
+    additionalFields: {
+      age: {
+        type: "number",
+        required: false,
+        input: true,
+      },
+      bio: {
+        type: "string",
+        required: false,
+        input: true,
+      },
+      lastSeenAt: {
+        type: "date",
+        required: false,
+        input: false,
+      },
+      privacyLastSeen: {
+        type: "string",
+        required: false,
+        defaultValue: "everyone",
+        input: true,
+      },
+      privacyReadReceipts: {
+        type: "boolean",
+        required: false,
+        defaultValue: true,
+        input: true,
+      },
+      privacyTyping: {
+        type: "boolean",
+        required: false,
+        defaultValue: true,
+        input: true,
+      },
+    },
+  },
   emailAndPassword: {
     enabled: true,
     // Keep autoSignIn off so subsequent non-first admin web sign-ups stay pending approval.

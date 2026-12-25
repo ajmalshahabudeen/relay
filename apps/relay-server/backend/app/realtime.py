@@ -196,13 +196,20 @@ class RealtimeHub:
         finally:
             await client.aclose()
 
-    async def publish_event(self, event_type: str, data: dict[str, Any] | None = None) -> None:
+    async def publish_event(
+        self,
+        event_type: str,
+        data: dict[str, Any] | None = None,
+        target_user_ids: list[str] | None = None,
+    ) -> None:
         settings = get_settings()
-        envelope = {
+        envelope: dict[str, Any] = {
             "type": event_type,
             "timestamp": datetime.now(UTC).isoformat(),
             "data": data or {},
         }
+        if target_user_ids is not None:
+            envelope["targetUserIds"] = [uid for uid in target_user_ids if uid]
         serialized = json.dumps(envelope, default=str)
         client = aioredis.from_url(settings.redis_url, decode_responses=True, socket_timeout=3)
         try:
@@ -215,6 +222,27 @@ class RealtimeHub:
                 await client.aclose()
             except Exception:
                 pass
+
+    async def get_conversation_member_ids(self, conversation_id: str) -> list[str]:
+        settings = get_settings()
+        try:
+            async with await psycopg.AsyncConnection.connect(
+                settings.psycopg_database_url,
+                connect_timeout=2,
+            ) as conn:
+                async with conn.cursor() as cur:
+                    await cur.execute(
+                        'SELECT "userId" FROM public."conversationMember" WHERE "conversationId" = %s',
+                        (conversation_id,),
+                    )
+                    rows = await cur.fetchall()
+            return [str(r[0]) for r in rows]
+        except Exception as exc:
+            logger.debug("Failed loading conversation members (%s): %s", conversation_id, exc)
+            return []
+
+    def online_user_ids(self) -> list[str]:
+        return sorted({c.user_id for c in self._clients.values() if c.user_id})
 
     async def register(
         self,
@@ -263,11 +291,24 @@ class RealtimeHub:
             clients = list(self._clients.values())
         if not clients:
             return
+        target_set: set[str] | None = None
+        outbound = raw_message
+        try:
+            parsed = json.loads(raw_message)
+            if isinstance(parsed, dict) and "targetUserIds" in parsed:
+                raw_targets = parsed.pop("targetUserIds")
+                if isinstance(raw_targets, list):
+                    target_set = {str(uid) for uid in raw_targets if uid}
+                outbound = json.dumps(parsed, default=str)
+        except Exception:
+            pass
         stale: list[str] = []
         for client in clients:
+            if target_set is not None and client.user_id not in target_set:
+                continue
             try:
                 async with client.send_lock:
-                    await client.websocket.send_text(raw_message)
+                    await client.websocket.send_text(outbound)
             except Exception:
                 stale.append(client.connection_id)
         if stale:

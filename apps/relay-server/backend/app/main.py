@@ -185,6 +185,11 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,
+    allow_origin_regex=(
+        r"^https?://(localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
+        r"192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[0-1])\.\d{1,3}\.\d{1,3}|"
+        r"[a-zA-Z0-9-]+\.local)(:\d{1,5})?$"
+    ),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -225,6 +230,7 @@ class WsTicketRequest(BaseModel):
 class InternalEventRequest(BaseModel):
     type: str = Field(min_length=1, max_length=128)
     data: dict[str, Any] = Field(default_factory=dict)
+    targetUserIds: list[str] | None = None
 
 
 @app.get("/")
@@ -279,7 +285,11 @@ async def create_ws_ticket(body: WsTicketRequest) -> dict[str, Any]:
 
 @app.post("/internal/events/publish", dependencies=[Depends(require_ops_token)])
 async def publish_internal_event(body: InternalEventRequest) -> dict[str, Any]:
-    await realtime_hub.publish_event(body.type, body.data)
+    await realtime_hub.publish_event(
+        body.type,
+        body.data,
+        target_user_ids=body.targetUserIds,
+    )
     return {"ok": True, "type": body.type}
 
 
@@ -316,6 +326,7 @@ async def realtime_websocket(websocket: WebSocket, ticket: str = Query(default="
                         "role": conn.role,
                     },
                     "services": services,
+                    "onlineUserIds": realtime_hub.online_user_ids(),
                     "healthMonitor": {
                         "status": monitor.get("overall_status", monitor.get("status", "unknown")),
                         "updatedAt": monitor.get("updated_at") or monitor.get("checked_at"),
@@ -364,11 +375,73 @@ async def realtime_websocket(websocket: WebSocket, ticket: str = Query(default="
                         "timestamp": datetime.now(UTC).isoformat(),
                         "data": {
                             **services,
+                            "onlineUserIds": realtime_hub.online_user_ids(),
                             "healthMonitor": {
                                 "status": monitor.get("overall_status", monitor.get("status", "unknown")),
                                 "updatedAt": monitor.get("updated_at") or monitor.get("checked_at"),
                             },
                         },
+                    },
+                )
+            elif msg_type == "typing":
+                conv_id = str(message.get("conversationId", "")).strip()
+                is_typing = bool(message.get("isTyping", False))
+                if conv_id and len(conv_id) <= 128:
+                    member_ids = await realtime_hub.get_conversation_member_ids(conv_id)
+                    if conn.user_id in member_ids:
+                        targets = [uid for uid in member_ids if uid != conn.user_id]
+                        if targets:
+                            await realtime_hub.publish_event(
+                                "chat.typing",
+                                {
+                                    "conversationId": conv_id,
+                                    "userId": conn.user_id,
+                                    "name": conn.name,
+                                    "isTyping": is_typing,
+                                },
+                                target_user_ids=targets,
+                            )
+            elif msg_type == "call.signal":
+                target_user_id = str(message.get("targetUserId", "")).strip()
+                call_id = str(message.get("callId", "")).strip()
+                signal_kind = str(message.get("signal", "")).strip()
+                payload = message.get("payload")
+                allowed_signals = {
+                    "invite",
+                    "ringing",
+                    "accept",
+                    "decline",
+                    "busy",
+                    "hangup",
+                    "offer",
+                    "answer",
+                    "ice",
+                }
+                if (
+                    target_user_id
+                    and call_id
+                    and signal_kind in allowed_signals
+                    and target_user_id != conn.user_id
+                ):
+                    await realtime_hub.publish_event(
+                        "call.signal",
+                        {
+                            "callId": call_id,
+                            "fromUserId": conn.user_id,
+                            "fromName": conn.name,
+                            "targetUserId": target_user_id,
+                            "signal": signal_kind,
+                            "payload": payload if isinstance(payload, dict) else {},
+                        },
+                        target_user_ids=[target_user_id, conn.user_id],
+                    )
+            elif msg_type == "presence.query":
+                await realtime_hub.send_json(
+                    conn,
+                    {
+                        "type": "presence.snapshot",
+                        "timestamp": datetime.now(UTC).isoformat(),
+                        "data": {"onlineUserIds": realtime_hub.online_user_ids()},
                     },
                 )
     except WebSocketDisconnect:

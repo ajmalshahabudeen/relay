@@ -233,3 +233,31 @@
   - `py_compile` (17 Python files), `bun run lint --filter=relay-server` (2/2), `bun run build --filter=relay-server` (all 28 routes), and `bun --cwd apps/relay-server run typecheck` all exited 0.
   - Rebuilt and restarted live Kiri Docker stack (`relay-server_relay_spool` created, `db-push` created `relayFile`, all 6 services healthy, live browser WebSocket session connected).
   - Live E2E tests passed: smart router ignores `isDefault=True` and picks fastest/reliable pool (`score=100.0`), skips nearly full Drive, load-balances busy storage (`100.0 -> 88.7`), enforces Telegram 2/4 GiB cap, spool stage/hash/delete verified, Condition 1 (60d expiry + orphan spool sweep) passed, Condition 2 (ACK wrong-user 403, bad-hash 400, valid ACK async Dramatiq delete → `deleted`/`receiver_confirmed`) passed, cleaned up to `0` files and `0` spool entries.
+
+
+[2026-12-25]
+- Request: Build `apps/relay` WhatsApp-like private messenger (`specs.txt`) with (1) animated full-screen first-time welcome screen and one-input-field-per-step registration (`username`, `full name`, `age`, `password`, `confirm password`) and login, (2) designs/colors referenced from `apps/web`, `apps/relay-server`, `packages/ui`, and `apps/relay/logo.png`, (3) transparent blurred glass overlays, (4) theme toggle (`Device` default / `Light` / `Dark`) in Settings, (5) automatic private-network server scanner on port `38490` with manual server address fallback, (6) real-time WebSockets synced with `apps/relay-server`, and (7) `apps/relay/todo-file.md` listing recommended next steps after testing.
+- Actions:
+  - Installed Expo SDK 58 / Expo Go compatible modules in `apps/relay` via `bunx @expo/agent-cli install`: `expo-blur`, `expo-network`, `expo-secure-store`, `expo-sqlite`, `expo-haptics`, `expo-clipboard`, `expo-crypto`, `expo-image-picker`, `expo-document-picker`, `expo-file-system`, `expo-linear-gradient`, `expo-audio`, `react-native-svg`, and `lucide-react-native`.
+  - Schema & Auth (`packages/db`, `packages/auth`):
+    - Added `age`, `bio`, `lastSeenAt`, `privacyLastSeen`, `privacyReadReceipts`, and `privacyTyping` on `User` plus `Conversation`, `ConversationMember`, `Message`, `MessageEvent` (`seq` cursor), `MessageReaction`, `MessageReceipt`, `UserBlock`, `StatusUpdate`, and `CallRecord` models in `packages/db/prisma/schema.prisma`; regenerated Prisma Client 7.10.1.
+    - Added `user.additionalFields` and LAN Expo web origins (`192.168.*.*:8081`, `10.*.*.*:8081`) in `packages/auth/auth.ts` while preserving admin web gating and existing mobile auth behavior.
+  - Additive Backend API & Scoped WebSockets (`apps/relay-server`):
+    - Added `lib/cors.ts`, `lib/client-session.ts` (cookie + `Authorization: Bearer` token, `!banned` check), and `lib/client-realtime.ts` (`publishToUsers`).
+    - Updated `app/api/health/route.ts` and `app/api/ready/route.ts` with private-LAN CORS headers and `OPTIONS` handlers for Expo Web discovery on port `38490`.
+    - Added `app/api/client/` routes (`ws-ticket`, `me`, `users`, `blocks`, `blocks/[userId]`, `devices`, `devices/[sessionId]`, `conversations`, `conversations/[id]`, `conversations/[id]/members`, `conversations/[id]/messages`, `messages/[id]`, `messages/[id]/react`, `messages/[id]/poll-vote`, `receipts`, `sync`, `status`, `calls`).
+    - Extended `backend/app/realtime.py` and `backend/app/main.py` with `targetUserIds` envelope filtering, `onlineUserIds`, `typing`, `call.signal`, `presence.query`, and private-LAN CORS regex.
+  - Relay Expo App (`apps/relay`):
+    - Updated `app.json` (iOS local network / camera / mic / photos metadata, `expo-secure-store`, `expo-sqlite`, `expo-audio` plugins) and `src/constants/theme.ts` (unified dark `#000000`/`#070709`/`#0C0C0E` and light `#F4F5F2`/`#FFFFFF` palettes with `#A5FB2A` lime / `#0E0F13` obsidian ink and `#2F6A00` WCAG-safe light lime text).
+    - Created `src/types/{relay.ts,css.d.ts}`, `src/lib/{format.ts,secure-storage.ts,server-scanner.ts,api-client.ts}`, `src/db/{schema.ts,database.ts,database.web.ts}` (native `expo-sqlite` WAL + web `localStorage` fallback), `src/providers/{theme-provider.tsx,blur-target-provider.tsx,relay-provider.tsx}`, and `src/components/{glass-surface.tsx,relay-logo.tsx,avatar.tsx,message-ticks.tsx,qr-matrix.tsx,signal-pill.tsx,in-app-banner.tsx,incoming-call-overlay.tsx}`.
+    - Built `src/app/_layout.tsx`, `src/app/index.tsx`, `src/app/welcome.tsx` (animated radar auto-scanner on port `38490`, manual IP fallback, single-field-per-step register & login, `?mode=server`), `src/app/(tabs)/{_layout.tsx,chats.tsx,status.tsx,calls.tsx,settings.tsx}` (floating blurred pill tab dock, Device/Light/Dark theme toggle in Settings), `src/app/chat/[id].tsx`, `src/app/chat/info/[id].tsx`, `src/app/new-chat.tsx`, `src/app/search.tsx`, and `src/app/call/[id].tsx`.
+    - Fixed RN 0.88 `ComponentRef` refs, `StyleSheet.absoluteFill`, strict Expo Router `typedRoutes` (renaming `(tabs)/index.tsx` → `(tabs)/chats.tsx` to avoid `/` collision), and SDK 58 `BottomTabBarProps` (`emitter` + `navigateToTab`).
+    - Created `apps/relay/todo-file.md` and created/updated `docs.md` across all touched folders.
+- Verified:
+  - `bun test packages/auth/auth.test.ts` — 2 pass, 0 fail (35 assertions).
+  - `python -m py_compile` on `realtime.py` & `main.py` — exit 0.
+  - `bun run lint --filter=relay-server` — 2/2 passed (0 errors).
+  - `bun run build --filter=relay-server` + `bun --cwd apps/relay-server run typecheck` — exit 0 (46 routes + Proxy).
+  - `bunx tsc --noEmit` in `apps/relay` — exit 0 (note: pre-existing `expo lint` requires ESLint ≥ 8.57.0, not installed in `apps/relay`).
+  - `bunx expo export --platform web` (to scratch dir) — exit 0 (3,707 client / 3,742 SSR modules bundled with React Compiler enabled).
+  - Rebuilt & restarted live Kiri Docker stack (`db-push` exited 0, all 6 services healthy); verified CORS header on `/api/health`, `/api/ready`, `401` auth gates, and full live E2E flow (`register` with `age=27` → `login` → `me` → `ws-ticket` → WebSocket `welcome`/`ping`/`pong` → `self` conversation → idempotent send + live `chat.message` push → react/edit/delete tombstone/status/sync); deleted synthetic smoke user (`remaining_smoke: 0`).

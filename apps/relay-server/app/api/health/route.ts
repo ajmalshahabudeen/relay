@@ -1,20 +1,17 @@
-import { connection, NextResponse } from "next/server";
+import { connection } from "next/server";
+import { corsJson, corsPreflight } from "@/lib/cors";
 
-export async function GET() {
+export async function OPTIONS(request: Request) {
+  return corsPreflight(request);
+}
+
+export async function GET(request: Request) {
   await connection();
 
-  return NextResponse.json(
-    {
-      status: "ok",
-      service: "relay-server-web",
-      timestamp: new Date().toISOString(),
-      uptimeSeconds: Math.floor(process.uptime()),
-    },
-    {
-      status: 200,
-      headers: {
-        "Cache-Control": "no-store",
-      },
-    }
-  );
+  return corsJson(request, {
+    status: "ok",
+    service: "relay-server-web",
+    timestamp: new Date().toISOString(),
+    uptimeSeconds: Math.floor(process.uptime()),
+  });
 }

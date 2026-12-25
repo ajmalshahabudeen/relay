@@ -4,14 +4,13 @@ Shared UI components for the Relay Expo app.
 
 ## Files
 
-- `animated-icon.tsx` — Native `AnimatedSplashOverlay` and `AnimatedIcon` components using `react-native-reanimated` and `expo-splash-screen`. Updated from the Expo starter template to render `@/assets/images/splash-icon.png` (96×96) on a solid `#A5FB2A` lime background and splash overlay (matching `app.json` for a seamless splash handoff).
-- `animated-icon.web.tsx` — Web variant of `AnimatedSplashOverlay` (returns `null`) and `AnimatedIcon`. Updated from the Expo starter template to render `@/assets/images/splash-icon.png` (96×96) over the `#A5FB2A` badge background.
-- `animated-icon.module.css` — CSS module for the web `AnimatedIcon` rounded-square background. Updated from the Expo blue gradient to solid `#a5fb2a`.
-- `app-tabs.tsx` — Native bottom tab navigator using Expo Router `NativeTabs` (from the starter template).
-- `app-tabs.web.tsx` — Web floating tab bar using `expo-router/ui` (from the starter template).
-- `external-link.tsx` — Cross-platform external link wrapper using `expo-web-browser` (from the starter template).
-- `hint-row.tsx` — Starter row component displaying a label and hint value (from the starter template).
-- `themed-text.tsx` — Theme-aware `Text` wrapper (from the starter template).
-- `themed-view.tsx` — Theme-aware `View` wrapper (from the starter template).
-- `web-badge.tsx` — Expo SDK version badge rendered on web (from the starter template).
-- `ui/collapsible.tsx` — Expandable section component used on the Explore screen (from the starter template).
+- `glass-surface.tsx` — Reusable transparent + backdrop-blur overlay component (`expo-blur` `BlurView` with Android `BlurTargetView` / `dimezisBlurViewSdk31Plus`, iOS vibrancy, and explicit CSS `backdropFilter` + `WebkitBackdropFilter` on web). Created on 2026-12-25.
+- `relay-logo.tsx` — `RelayLogoBadge` (animated glowing `#A5FB2A` squircle mark) and `RelayWatermark` (monumental ambient `RELAY` backdrop matching `apps/web`). Created on 2026-12-25.
+- `avatar.tsx` — `RelayAvatar` with image/initials, self-chat bookmark badge, group icon badge, and lime online dot. Created on 2026-12-25.
+- `message-ticks.tsx` — WhatsApp-style delivery status indicators (`pending`, `sent`, `delivered`, `read`, `failed`). Created on 2026-12-25.
+- `qr-matrix.tsx` — Deterministic invite matrix SVG built with `react-native-svg` (standards-compliant QR encoder queued in `todo-file.md`). Created on 2026-12-25.
+- `signal-pill.tsx` — Live 4-bar WebSocket signal/latency pill + blurred glass diagnostic modal matching `apps/relay-server/components/dashboard/signal-indicator.tsx`. Created on 2026-12-25.
+- `in-app-banner.tsx` — Floating blurred top toast banner for incoming messages while connected. Created on 2026-12-25.
+- `incoming-call-overlay.tsx` — Floating blurred incoming voice/video call accept/decline bar. Created on 2026-12-25.
+- `animated-icon.tsx` / `animated-icon.web.tsx` / `animated-icon.module.css` — Native/web splash handoff animation using `@/assets/images/splash-icon.png` on `#A5FB2A`.
+- `app-tabs.tsx` / `app-tabs.web.tsx` / `external-link.tsx` / `hint-row.tsx` / `themed-text.tsx` / `themed-view.tsx` / `web-badge.tsx` / `ui/collapsible.tsx` — Starter components retained untouched for compatibility.

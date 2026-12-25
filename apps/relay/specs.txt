@@ -1,0 +1,57 @@
+PRIVATE MESSENGER — PRODUCT REQUIREMENTS FOR ANTIGRAVITY
+
+Goal: Build a self-hosted, WhatsApp-like private messenger for approved users on a private network. Existing Docker server is ready. Inspect the existing repository and deployment before making changes; do not replace working infrastructure. No public registration, ads, payments or business features required. Treat this as a feature specification, not a claim of production security.
+
+1. ACCOUNTS AND CONTACTS
+- Admin invitation/approval, profile name, avatar, bio, contact list, block/unblock, device list and session revocation.
+- Online/last seen visibility, read receipt and typing preferences, notification settings, language, theme and accessibility.
+- Invite by QR or code; no mandatory phone number or public contact discovery.
+
+2. CHAT EXPERIENCE
+- One-to-one, group, self-chat, conversation list with last message, unread count, drafts, pin, archive, mute and filters.
+- Text, emoji, formatting, links, optional previews, stickers, GIFs, photos, videos, documents, audio, voice notes and contact cards.
+- Reply with quoted context, reactions, edit with edited label, delete for me/everyone with tombstone, forward, multi-select, copy, star, pin and search.
+- Typing indicator, sent/delivered/read indicators, per-chat unread marker, scroll-to-latest, paginated history, date separators, drafts and keyboard shortcuts.
+- Disappearing messages with per-chat timer; view-once media as best effort (cannot prevent external capture). Optional status updates with audience and expiry.
+- Group creation, name/avatar, member invitations, admin roles, remove/leave, permissions, mentions, polls, group info and shared media.
+- Optional later: announcement channels, communities, broadcast lists, live location with explicit consent and expiry.
+
+3. MESSAGE BEHAVIOR
+- Client creates a unique message ID and stores pending outgoing messages locally. Server acknowledges acceptance; recipient acknowledges delivery and read separately. Deduplicate retries by ID. Show pending, sent, delivered, read and failed states; support retry.
+- Keep an ordered server event cursor per device; on reconnect fetch missed events in pages, apply idempotently and persist cursor after successful local transaction. Handle edits, reactions, deletions and membership changes as events. Define ordering and conflict rules; do not rely on device clocks alone.
+- Real-time connections for online clients; durable offline delivery for disconnected devices. Typing/presence are transient and expire automatically. Reconnect with backoff and jitter. Enforce membership and permissions on every server action.
+
+4. LOCAL DATABASE
+- Use SQLite on each device for conversations, members, messages, receipts, reactions, attachments, drafts, settings, pending outbox and sync cursor. Index conversation/order, message ID and unread queries. Use migrations and transactions; paginate history and avoid loading all messages into memory.
+- Store media in app-private storage with a bounded cache and download state. Search locally; account for sensitive data in indexes, thumbnails, logs and OS backups. Local database encryption and key storage require a separately reviewed design using platform facilities. Never assume a database is encrypted by default.
+- Define local deletion, retention, device reset and backup/restore behavior. Deleting a message cannot guarantee deletion of copies already saved by recipients.
+
+5. FILES AND MEDIA
+- Camera/gallery picker, file picker, image/video preview, captions, multiple attachments, document downloads, voice recording with waveform, playback speed, pause/resume and cancel.
+- Upload/download progress, size limits, retry/resume, background behavior, thumbnail generation, metadata handling and storage quotas. Separate file storage from message records; send attachment reference only after upload completes. Clean up abandoned uploads and expired objects. Enforce access by conversation membership; do not expose public file URLs.
+
+6. CALLS
+- Voice/video one-to-one, incoming/outgoing screen, ringing, accept/decline, busy, timeout, missed calls, mute, speaker/audio output, camera switch, camera off, call duration and call history. Add group calls, screen sharing and call links later.
+- Use WebRTC for real-time media and a signaling service for call setup and state. Direct peer-to-peer when reachable; provide TURN relay for restricted networks. A self-hosted SFU may be needed for group calls. Media transport and signaling are distinct; calls need their own privacy review. Handle network changes, permissions, interruption, reconnect and cleanup.
+
+7. NOTIFICATIONS
+- In-app alerts while connected; OS notifications when backgrounded. Register device push tokens with consent, support token rotation, per-chat mute, quiet hours, mention preferences, notification tap navigation and grouping.
+- Use platform push services where required (e.g. FCM/APNs); a private server alone cannot guarantee background delivery on mobile. Prefer generic notification text and fetch content after opening. Avoid sending message bodies to push providers. Incoming calls need platform-specific background call handling and testing.
+
+8. PRIVACY AND ENCRYPTION REQUIREMENTS
+- Require end-to-end encryption for messages, attachments and calls if server operators must not read content. Transport encryption alone is not end-to-end encryption. Use a mature, independently reviewed protocol/library rather than inventing cryptography. Have a qualified reviewer select and validate the protocol, device enrollment, key lifecycle, verification, group membership changes, backups and recovery before production.
+- Require device-local protection of secrets, encrypted local data, authenticated access, revocation, minimal metadata retention, no plaintext message logging and explicit consent for history transfer. Document what the server can still see (e.g. routing, timing, sizes). Do not claim E2EE until verified. No silent fallback to plaintext. Provide user-visible device verification and warnings for identity changes.
+
+9. SERVER AND NETWORK
+- Existing Docker host: API and real-time gateway, relational database for accounts, membership and delivery metadata, private object storage for attachments, background jobs, signaling and TURN as needed. Use durable queues or database-backed jobs; optional Redis for ephemeral presence and fan-out. Keep deployment private and document network reachability for clients and calls.
+- Server stores only what is necessary; define retention, quotas, backups, health checks, metrics and recovery. Restrict admin functions to approved administrators. Avoid logging message content or credentials. Use separate development and production environments.
+- Suggested interfaces: account/device management, conversations/members, message submission and event sync, attachment upload/download, call signaling, push registration and preferences. Define typed request/response and event schemas with versioning and authorization checks.
+
+10. DELIVERY PLAN
+- Phase 1: inspect repository, define data model and UI, invite-only accounts, direct text chat, local persistence, offline sync and basic notifications.
+- Phase 2: groups, receipts, replies, reactions, search, media and files, settings and reliable background handling.
+- Phase 3: voice/video calls, relay, multi-device linking, reviewed encryption integration and recovery. Establish encryption design before implementing any production messaging; do not ship unencrypted private messages as a temporary production mode.
+- Phase 4: status, polls, disappearing messages, group calls, screen sharing, backups and polish.
+- Acceptance tests: offline send and reconnect without duplicates; correct receipt transitions; membership removal; blocked users; failed/resumed uploads; app restart; push tap; call decline and relay; device revocation; restore; expired messages; permissions and privacy boundaries. Test on real devices and private network with server restarts.
+
+Implementation instruction: Build incrementally, keep a feature checklist and document assumptions. Ask before choosing unspecified client platforms or changing existing infrastructure. This is a product requirements document, not a cryptographic implementation guide.

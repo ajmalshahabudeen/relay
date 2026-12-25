@@ -1,12 +1,23 @@
 {
   "expo": {
-    "name": "relay",
+    "name": "Relay",
     "slug": "relay",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "relay",
     "userInterfaceStyle": "automatic",
+    "ios": {
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Relay scans your local private network on port 38490 to locate your self-hosted Relay server.",
+        "NSAppTransportSecurity": {
+          "NSAllowsLocalNetworking": true
+        },
+        "NSMicrophoneUsageDescription": "Relay uses the microphone for voice notes and private calls.",
+        "NSCameraUsageDescription": "Relay uses the camera for photos, videos, and private video calls.",
+        "NSPhotoLibraryUsageDescription": "Relay accesses your photo library when you choose media to share."
+      }
+    },
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#A5FB2A",
@@ -28,7 +39,10 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 96
         }
-      ]
+      ],
+      "expo-secure-store",
+      "expo-sqlite",
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true,

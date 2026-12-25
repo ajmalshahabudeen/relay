@@ -13,26 +13,41 @@ datasource db {
 }
 
 model User {
-  id               String       @id
-  name             String
-  email            String
-  emailVerified    Boolean      @default(false)
-  image            String?
-  createdAt        DateTime     @default(now())
-  updatedAt        DateTime     @updatedAt
-  role             String?
-  banned           Boolean?     @default(false)
-  banReason        String?
-  banExpires       DateTime?
-  username         String?
-  displayUsername  String?
-  twoFactorEnabled Boolean?     @default(false)
-  sessions         Session[]
-  accounts         Account[]
-  passkeys         Passkey[]
-  members          Member[]
-  invitations      Invitation[]
-  twofactors       TwoFactor[]
+  id                  String               @id
+  name                String
+  email               String
+  emailVerified       Boolean              @default(false)
+  image               String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  role                String?
+  banned              Boolean?             @default(false)
+  banReason           String?
+  banExpires          DateTime?
+  username            String?
+  displayUsername     String?
+  twoFactorEnabled    Boolean?             @default(false)
+  age                 Int?
+  bio                 String?
+  lastSeenAt          DateTime?
+  privacyLastSeen     String               @default("everyone")
+  privacyReadReceipts Boolean              @default(true)
+  privacyTyping       Boolean              @default(true)
+  sessions            Session[]
+  accounts            Account[]
+  passkeys            Passkey[]
+  members             Member[]
+  invitations         Invitation[]
+  twofactors          TwoFactor[]
+  conversationMembers ConversationMember[]
+  sentMessages        Message[]            @relation("SentMessages")
+  messageReactions    MessageReaction[]
+  messageReceipts     MessageReceipt[]
+  blocksInitiated     UserBlock[]          @relation("BlocksInitiated")
+  blocksReceived      UserBlock[]          @relation("BlocksReceived")
+  statusUpdates       StatusUpdate[]
+  callsInitiated      CallRecord[]         @relation("CallsInitiated")
+  callsReceived       CallRecord[]         @relation("CallsReceived")
 
   @@unique([email])
   @@unique([username])
@@ -169,21 +184,21 @@ model TwoFactor {
 }
 
 model StorageProvider {
-  id              String    @id
-  name            String
-  provider        String
-  isEnabled       Boolean   @default(true)
-  isDefault       Boolean   @default(false)
-  status          String    @default("pending")
-  lastError       String?
-  encryptedConfig String
-  publicMeta      String?
-  usedBytes       BigInt?
-  totalBytes      BigInt?
-  objectCount     Int?
-  lastLatencyMs   Int?
-  lastCheckedAt   DateTime?
-  createdById     String?
+  id                  String    @id
+  name                String
+  provider            String
+  isEnabled           Boolean   @default(true)
+  isDefault           Boolean   @default(false)
+  status              String    @default("pending")
+  lastError           String?
+  encryptedConfig     String
+  publicMeta          String?
+  usedBytes           BigInt?
+  totalBytes          BigInt?
+  objectCount         Int?
+  lastLatencyMs       Int?
+  lastCheckedAt       DateTime?
+  createdById         String?
   avgThroughputBps    BigInt?
   successCount        Int       @default(0)
   failureCount        Int       @default(0)
@@ -231,4 +246,168 @@ model RelayFile {
   @@index([expiresAt])
   @@index([storageProviderId])
   @@map("relayFile")
+}
+
+model Conversation {
+  id                  String               @id
+  kind                String               @default("direct")
+  title               String?
+  description         String?
+  avatar              String?
+  inviteCode          String?              @unique
+  disappearingSeconds Int?
+  permissionsJson     String?
+  createdById         String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  members             ConversationMember[]
+  messages            Message[]
+  events              MessageEvent[]
+  calls               CallRecord[]
+
+  @@index([kind])
+  @@index([updatedAt])
+  @@map("conversation")
+}
+
+model ConversationMember {
+  id             String       @id
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role           String       @default("member")
+  pinned         Boolean      @default(false)
+  archived       Boolean      @default(false)
+  mutedUntil     DateTime?
+  lastReadSeq    BigInt       @default(0)
+  joinedAt       DateTime     @default(now())
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+  @@index([conversationId])
+  @@map("conversationMember")
+}
+
+model Message {
+  id                   String            @id
+  seq                  BigInt            @unique @default(autoincrement())
+  conversationId       String
+  conversation         Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  senderId             String
+  sender               User              @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  kind                 String            @default("text")
+  body                 String            @default("")
+  replyToId            String?
+  forwardedFromId      String?
+  attachmentJson       String?
+  pollJson             String?
+  viewOnce             Boolean           @default(false)
+  pinned               Boolean           @default(false)
+  expiresAt            DateTime?
+  editedAt             DateTime?
+  deletedForEveryoneAt DateTime?
+  createdAt            DateTime          @default(now())
+  reactions            MessageReaction[]
+  receipts             MessageReceipt[]
+
+  @@index([conversationId, createdAt])
+  @@index([conversationId, seq])
+  @@index([senderId])
+  @@index([expiresAt])
+  @@map("message")
+}
+
+model MessageEvent {
+  seq            BigInt       @id @default(autoincrement())
+  conversationId String
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  messageId      String?
+  actorId        String?
+  type           String
+  payloadJson    String
+  createdAt      DateTime     @default(now())
+
+  @@index([conversationId, seq])
+  @@index([createdAt])
+  @@map("messageEvent")
+}
+
+model MessageReaction {
+  id        String   @id
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  emoji     String
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, userId, emoji])
+  @@index([messageId])
+  @@map("messageReaction")
+}
+
+model MessageReceipt {
+  id          String    @id
+  messageId   String
+  message     Message   @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveredAt DateTime?
+  readAt      DateTime?
+
+  @@unique([messageId, userId])
+  @@index([messageId])
+  @@index([userId])
+  @@map("messageReceipt")
+}
+
+model UserBlock {
+  id        String   @id
+  blockerId String
+  blocker   User     @relation("BlocksInitiated", fields: [blockerId], references: [id], onDelete: Cascade)
+  blockedId String
+  blocked   User     @relation("BlocksReceived", fields: [blockedId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([blockerId, blockedId])
+  @@index([blockerId])
+  @@index([blockedId])
+  @@map("userBlock")
+}
+
+model StatusUpdate {
+  id        String   @id
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  kind      String   @default("text")
+  text      String   @default("")
+  bgColor   String   @default("#0E0F13")
+  mediaRef  String?
+  audience  String   @default("contacts")
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([authorId])
+  @@index([expiresAt])
+  @@map("statusUpdate")
+}
+
+model CallRecord {
+  id             String        @id
+  conversationId String?
+  conversation   Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  callerId       String
+  caller         User          @relation("CallsInitiated", fields: [callerId], references: [id], onDelete: Cascade)
+  calleeId       String
+  callee         User          @relation("CallsReceived", fields: [calleeId], references: [id], onDelete: Cascade)
+  kind           String        @default("voice")
+  status         String        @default("missed")
+  durationSec    Int           @default(0)
+  startedAt      DateTime      @default(now())
+  endedAt        DateTime?
+
+  @@index([callerId, startedAt])
+  @@index([calleeId, startedAt])
+  @@map("callRecord")
 }

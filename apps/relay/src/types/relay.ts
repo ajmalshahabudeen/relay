@@ -1,0 +1,233 @@
+export type ThemeMode = 'system' | 'light' | 'dark';
+
+export type WsConnectionStatus = 'connecting' | 'connected' | 'reconnecting' | 'offline';
+
+export type MessageKind =
+  | 'text'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'voice'
+  | 'document'
+  | 'contact'
+  | 'sticker'
+  | 'gif'
+  | 'poll'
+  | 'system';
+
+export type MessageDeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
+
+export type PrivacyLastSeen = 'everyone' | 'contacts' | 'nobody';
+
+export type RelayUser = {
+  id: string;
+  name: string;
+  email?: string;
+  username: string | null;
+  displayUsername: string;
+  image: string | null;
+  age: number | null;
+  bio: string | null;
+  role: 'admin' | 'user';
+  banned?: boolean;
+  lastSeenAt: string | null;
+  privacyLastSeen?: PrivacyLastSeen;
+  privacyReadReceipts?: boolean;
+  privacyTyping?: boolean;
+  isSelf?: boolean;
+  isBlocked?: boolean;
+  createdAt?: string;
+};
+
+export type AttachmentMeta = {
+  uri?: string;
+  remoteFileId?: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  caption?: string;
+  durationMs?: number;
+  waveform?: number[];
+  width?: number;
+  height?: number;
+  contactName?: string;
+  contactHandle?: string;
+  downloadState?: 'local' | 'uploading' | 'remote' | 'downloading' | 'downloaded' | 'failed' | 'expired';
+  progress?: number;
+  ciphertextSha256?: string;
+};
+
+export type PollOption = {
+  id: string;
+  text: string;
+  votes: string[];
+};
+
+export type PollData = {
+  question: string;
+  allowMultiple?: boolean;
+  options: PollOption[];
+};
+
+export type MessageReaction = {
+  userId: string;
+  emoji: string;
+};
+
+export type MessageReceipt = {
+  userId: string;
+  deliveredAt: string | null;
+  readAt: string | null;
+};
+
+export type ChatMessage = {
+  id: string;
+  seq: string;
+  conversationId: string;
+  senderId: string;
+  kind: MessageKind;
+  body: string;
+  replyToId: string | null;
+  forwardedFromId: string | null;
+  attachmentJson: string | null;
+  pollJson: string | null;
+  viewOnce: boolean;
+  viewedAt?: string | null;
+  pinned: boolean;
+  starred?: boolean;
+  deletedForMe?: boolean;
+  expiresAt: string | null;
+  editedAt: string | null;
+  deletedForEveryoneAt: string | null;
+  status: MessageDeliveryStatus;
+  createdAt: string;
+  reactions: MessageReaction[];
+  receipts: MessageReceipt[];
+};
+
+export type ConversationMember = {
+  userId: string;
+  role: 'admin' | 'member';
+  joinedAt: string;
+  user: RelayUser;
+};
+
+export type GroupPermissions = {
+  onlyAdminsEditInfo?: boolean;
+  onlyAdminsSend?: boolean;
+  onlyAdminsInvite?: boolean;
+};
+
+export type Conversation = {
+  id: string;
+  kind: 'direct' | 'group' | 'self';
+  title: string | null;
+  description: string | null;
+  avatar: string | null;
+  inviteCode: string | null;
+  disappearingSeconds: number | null;
+  permissionsJson: string | null;
+  createdById: string | null;
+  createdAt: string;
+  updatedAt: string;
+  myRole: 'admin' | 'member';
+  pinned: boolean;
+  archived: boolean;
+  mutedUntil: string | null;
+  lastReadSeq: string;
+  unreadCount: number;
+  draft: string;
+  members: ConversationMember[];
+  lastMessage: ChatMessage | null;
+};
+
+export type StatusItem = {
+  id: string;
+  authorId: string;
+  author?: RelayUser;
+  kind: 'text' | 'image';
+  text: string;
+  bgColor: string;
+  mediaUri?: string | null;
+  audience: 'contacts' | 'selected' | 'except';
+  expiresAt: string;
+  createdAt: string;
+  viewed?: boolean;
+};
+
+export type CallItem = {
+  id: string;
+  conversationId: string | null;
+  callerId: string;
+  calleeId: string;
+  direction: 'incoming' | 'outgoing';
+  peer?: RelayUser;
+  kind: 'voice' | 'video';
+  status: 'ringing' | 'answered' | 'missed' | 'declined' | 'busy' | 'timeout';
+  durationSec: number;
+  startedAt: string;
+  endedAt: string | null;
+};
+
+export type DeviceSession = {
+  id: string;
+  isCurrent: boolean;
+  ipAddress: string | null;
+  userAgent: string | null;
+  createdAt: string;
+  updatedAt: string;
+  expiresAt: string;
+};
+
+export type DiscoveredServer = {
+  url: string;
+  host: string;
+  port: number;
+  latencyMs: number;
+  service: string;
+  status: 'ok' | 'ready' | 'degraded';
+  uptimeSeconds?: number;
+};
+
+export type ServiceProbeState = {
+  postgres: { ok: boolean; latencyMs: number; error?: string | null };
+  redis: { ok: boolean; latencyMs: number; error?: string | null };
+  realtime: {
+    activeConnections: number;
+    redisPubSub: boolean;
+    postgresListen: boolean;
+    uptimeSeconds: number;
+  };
+};
+
+export type NotificationPrefs = {
+  inAppAlerts: boolean;
+  genericPreviewOnly: boolean;
+  mentionOnlyGroups: boolean;
+  quietHoursEnabled: boolean;
+  quietStart: string;
+  quietEnd: string;
+  reducedMotion: boolean;
+  linkPreviews: boolean;
+  fontScale: 'sm' | 'md' | 'lg';
+  language: string;
+};
+
+export type InAppBanner = {
+  id: string;
+  title: string;
+  body: string;
+  conversationId?: string;
+  createdAt: number;
+};
+
+export type ActiveCallSignal = {
+  callId: string;
+  peerUserId: string;
+  peerName: string;
+  conversationId?: string | null;
+  kind: 'voice' | 'video';
+  direction: 'incoming' | 'outgoing';
+  state: 'ringing' | 'connecting' | 'connected' | 'declined' | 'busy' | 'ended';
+  startedAt?: number;
+};
