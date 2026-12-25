@@ -311,3 +311,13 @@
   - Updated `src/components/docs.md`, `src/lib/docs.md`, and `src/app/docs.md`.
 - Verified:
   - `apps/relay` `bunx tsc --noEmit` — passed (exit 0).
+
+
+[2026-12-25]
+- Request: Update QR code in `apps/relay` to use rounded corners and dot design.
+- Actions:
+  - Added `qrcode` and `@types/qrcode` in `apps/relay` via `bun add`.
+  - Rewrote `apps/relay/src/components/qr-matrix.tsx` to generate a real ISO/IEC 18004 QR matrix (`errorCorrectionLevel: 'H'`) rendered via `react-native-svg` with rounded squircle finder eyes (`rx/ry`), circular data dots (`r=0.41`), rounded white quiet zone card, and centered rounded lime Relay logo badge.
+  - Updated `apps/relay/src/components/docs.md`.
+- Verified:
+  - `apps/relay` `bunx tsc --noEmit` — pending task completion.

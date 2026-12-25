@@ -9,7 +9,7 @@ Shared UI components for the Relay Expo app.
 - `relay-logo.tsx` — `RelayLogoBadge` (animated glowing `#A5FB2A` squircle mark) and `RelayWatermark` (monumental ambient `RELAY` backdrop matching `apps/web`). Created on 2026-12-25.
 - `avatar.tsx` — `RelayAvatar` with image/initials, self-chat bookmark badge, group icon badge, and lime online dot. Created on 2026-12-25.
 - `message-ticks.tsx` — WhatsApp-style delivery status indicators (`pending`, `sent`, `delivered`, `read`, `failed`). Created on 2026-12-25.
-- `qr-matrix.tsx` — Standards-compliant, camera-scannable QR code component powered by `react-native-qrcode-svg` with Relay logo badge center and white quiet zone. Updated on 2026-12-25.
+- `qr-matrix.tsx` — Standards-compliant, camera-scannable QR code built with `qrcode` (error correction level `H`) + `react-native-svg` featuring rounded squircle finder eyes, circular data dots, quiet zone, and centered rounded Relay logo badge. Updated on 2026-12-25.
 - `signal-pill.tsx` — Live 4-bar connection/speed pill + `SignalDiagnosticsOverlay` (in-window blurred connection sheet) using plain user-facing labels. Updated on 2026-12-25.
 - `in-app-banner.tsx` — Floating blurred top toast banner for incoming messages while connected. Created on 2026-12-25.
 - `incoming-call-overlay.tsx` — Floating blurred incoming voice/video call accept/decline bar. Created on 2026-12-25.
