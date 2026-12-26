@@ -15,7 +15,26 @@ export type MessageKind =
   | 'poll'
   | 'system';
 
-export type MessageDeliveryStatus = 'pending' | 'sent' | 'delivered' | 'read' | 'failed';
+export type MessageDeliveryStatus =
+  | 'pending'
+  | 'sent'
+  | 'delivered'
+  | 'read'
+  | 'played'
+  | 'failed';
+
+export type CallStatus =
+  | 'created'
+  | 'ringing'
+  | 'connecting'
+  | 'active'
+  | 'answered'
+  | 'ended'
+  | 'declined'
+  | 'busy'
+  | 'missed'
+  | 'timeout'
+  | 'failed';
 
 export type PrivacyLastSeen = 'everyone' | 'contacts' | 'nobody';
 
@@ -41,7 +60,11 @@ export type RelayUser = {
 
 export type AttachmentMeta = {
   uri?: string;
+  localUri?: string;
+  thumbnailUri?: string;
+  fileId?: string;
   remoteFileId?: string;
+  uploadId?: string;
   fileName: string;
   mimeType: string;
   sizeBytes: number;
@@ -52,9 +75,20 @@ export type AttachmentMeta = {
   height?: number;
   contactName?: string;
   contactHandle?: string;
-  downloadState?: 'local' | 'uploading' | 'remote' | 'downloading' | 'downloaded' | 'failed' | 'expired';
+  downloadState?:
+    | 'local'
+    | 'uploading'
+    | 'remote'
+    | 'downloading'
+    | 'downloaded'
+    | 'failed'
+    | 'expired';
+  uploadState?: 'local' | 'staging' | 'uploading' | 'stored' | 'failed';
   progress?: number;
+  sha256?: string;
   ciphertextSha256?: string;
+  expiresAt?: string;
+  encryptionMode?: 'transport_only' | 'e2ee';
 };
 
 export type PollOption = {
@@ -78,11 +112,15 @@ export type MessageReceipt = {
   userId: string;
   deliveredAt: string | null;
   readAt: string | null;
+  playedAt?: string | null;
 };
 
 export type ChatMessage = {
   id: string;
   seq: string;
+  clientMessageId?: string | null;
+  senderDeviceId?: string | null;
+  version?: number;
   conversationId: string;
   senderId: string;
   kind: MessageKind;
@@ -103,6 +141,129 @@ export type ChatMessage = {
   createdAt: string;
   reactions: MessageReaction[];
   receipts: MessageReceipt[];
+};
+
+export type MemberRecord = {
+  conversationId: string;
+  userId: string;
+  role: 'admin' | 'member';
+  joinedAt: string;
+  historyVisibleFromSeq: string;
+};
+
+export type MessageReceiptRecord = {
+  messageId: string;
+  userId: string;
+  deliveredAt: string | null;
+  readAt: string | null;
+  playedAt: string | null;
+};
+
+export type ReactionRecord = {
+  messageId: string;
+  userId: string;
+  emoji: string;
+  updatedAt: number;
+};
+
+export type AttachmentRecord = {
+  id: string;
+  messageId: string | null;
+  conversationId: string;
+  remoteFileId: string | null;
+  uploadId: string | null;
+  localUri: string | null;
+  thumbnailUri: string | null;
+  mimeType: string;
+  fileName: string;
+  sizeBytes: number;
+  sha256: string | null;
+  downloadState: NonNullable<AttachmentMeta['downloadState']>;
+  uploadState: NonNullable<AttachmentMeta['uploadState']>;
+  refCount: number;
+  expiresAt: string | null;
+  updatedAt: number;
+};
+
+export type MessageEventRecord = {
+  eventId: string;
+  eventSeq: string;
+  conversationId: string;
+  messageId: string | null;
+  kind: string;
+  payloadJson: string;
+  appliedAt: number;
+};
+
+export type JobType =
+  | 'upload_media'
+  | 'send_message'
+  | 'send_edit'
+  | 'send_delete'
+  | 'send_reaction'
+  | 'send_receipt'
+  | 'media_ack'
+  | 'media_download'
+  | 'poll_vote'
+  | 'push_sync'
+  | 'call_end';
+
+export type JobState = 'queued' | 'running' | 'retry' | 'failed' | 'done' | 'cancelled';
+
+export type PersistedJobRecord = {
+  id: string;
+  accountId: string;
+  type: JobType;
+  conversationId: string | null;
+  payloadRef: string;
+  payloadJson: string;
+  dependsOn: string[];
+  attempt: number;
+  maxAttempts: number;
+  nextAttemptAt: number;
+  state: JobState;
+  leaseOwner: string | null;
+  leaseExpiresAt: number | null;
+  idempotencyKey: string | null;
+  lastError: string | null;
+  httpStatus: number | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type RelayStorageUsage = {
+  totalBytes: number;
+  imagesBytes: number;
+  videoBytes: number;
+  audioBytes: number;
+  voiceNotesBytes: number;
+  documentsBytes: number;
+  stickersBytes: number;
+  gifsBytes: number;
+  profilePhotosBytes: number;
+  statusesBytes: number;
+  cacheBytes: number;
+  backupsBytes: number;
+};
+
+export type CallIceCandidate = {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string | null;
+};
+
+export type DeviceRecord = {
+  id: string;
+  userId: string;
+  sessionId?: string | null;
+  deviceKey: string;
+  name: string;
+  platform: 'android' | 'ios' | 'web';
+  lastSyncSeq: string;
+  lastSeenAt: string;
+  revokedAt?: string | null;
+  createdAt: string;
 };
 
 export type ConversationMember = {
@@ -163,7 +324,7 @@ export type CallItem = {
   direction: 'incoming' | 'outgoing';
   peer?: RelayUser;
   kind: 'voice' | 'video';
-  status: 'ringing' | 'answered' | 'missed' | 'declined' | 'busy' | 'timeout';
+  status: CallStatus;
   durationSec: number;
   startedAt: string;
   endedAt: string | null;
@@ -268,8 +429,21 @@ export type ActiveCallSignal = {
   conversationId?: string | null;
   kind: 'voice' | 'video';
   direction: 'incoming' | 'outgoing';
-  state: 'ringing' | 'connecting' | 'connected' | 'declined' | 'busy' | 'ended';
+  state:
+    | 'created'
+    | 'ringing'
+    | 'connecting'
+    | 'active'
+    | 'connected'
+    | 'reconnecting'
+    | 'declined'
+    | 'busy'
+    | 'missed'
+    | 'failed'
+    | 'ended';
   startedAt?: number;
+  answeredAt?: number;
+  endReason?: string | null;
 };
 
 export type WallpaperPresetId =

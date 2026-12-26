@@ -1,27 +1,92 @@
 import { router } from 'expo-router';
 import { Phone, PhoneOff, Video } from 'lucide-react-native';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RelayAvatar } from '@/components/avatar';
 import { GlassSurface } from '@/components/glass-surface';
 import { Brand, Radii } from '@/constants/theme';
+import { useCall } from '@/providers/call-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
 
 export function IncomingCallOverlay() {
-  const { activeCall, users, sendCallSignal, clearActiveCall } = useRelay();
+  const { call, acceptCall, declineCall, reconcileCallById } = useCall();
+  const { users, serverUrl } = useRelay();
   const { palette } = useRelayTheme();
   const insets = useSafeAreaInsets();
 
-  if (!activeCall || activeCall.direction !== 'incoming' || activeCall.state !== 'ringing') {
+  const [pendingAction, setPendingAction] = useState<{
+    callId: string;
+    action: 'accept' | 'decline';
+  } | null>(null);
+  const [suppressedCallId, setSuppressedCallId] = useState<string | null>(null);
+  const handlingRef = useRef(false);
+
+  const isIncomingRinging =
+    call.direction === 'incoming' &&
+    call.state === 'ringing' &&
+    Boolean(call.callId) &&
+    call.callId !== suppressedCallId;
+
+  // Double-check server call state before ringing UI lingers for stale/expired pushes.
+  useEffect(() => {
+    if (!isIncomingRinging || !call.callId) return;
+    const callId = call.callId;
+    let cancelled = false;
+    void reconcileCallById(callId).then((res) => {
+      if (cancelled || !res) return;
+      if (res.expired) {
+        setSuppressedCallId(callId);
+        void declineCall(callId);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [call.callId, declineCall, isIncomingRinging, reconcileCallById]);
+
+  const activeCallId = call.callId;
+  const activePendingAction =
+    pendingAction && pendingAction.callId === activeCallId ? pendingAction.action : null;
+
+  const handleDecline = useCallback(() => {
+    if (!activeCallId || handlingRef.current) return;
+    handlingRef.current = true;
+    setPendingAction({ callId: activeCallId, action: 'decline' });
+    void declineCall(activeCallId).finally(() => {
+      handlingRef.current = false;
+      setPendingAction(null);
+    });
+  }, [activeCallId, declineCall]);
+
+  const handleAccept = useCallback(() => {
+    if (!activeCallId || handlingRef.current) return;
+    handlingRef.current = true;
+    setPendingAction({ callId: activeCallId, action: 'accept' });
+    void (async () => {
+      try {
+        const res = await acceptCall(activeCallId);
+        if (res.ok || res.reason !== 'answered_elsewhere') {
+          router.push({ pathname: '/call/[id]', params: { id: activeCallId } });
+        }
+      } finally {
+        handlingRef.current = false;
+        setPendingAction(null);
+      }
+    })();
+  }, [acceptCall, activeCallId]);
+
+  if (!isIncomingRinging || !activeCallId) {
     return null;
   }
 
+  const peerName = call.peerName ?? 'Relay Caller';
   const peerImage =
-    activeCall.peerImage ||
-    users.find((u) => u.id === activeCall.peerUserId)?.image ||
+    call.peerImage ||
+    (call.peerUserId ? users.find((u) => u.id === call.peerUserId)?.image : null) ||
     null;
 
   return (
@@ -31,43 +96,50 @@ export function IncomingCallOverlay() {
       style={[styles.wrap, { top: Math.max(insets.top + 10, 18) }]}>
       <GlassSurface variant="deep" borderRadius={Radii.xxl} contentStyle={styles.card}>
         <RelayAvatar
-          name={activeCall.peerName}
+          name={peerName}
           image={peerImage}
-          seed={activeCall.peerUserId}
+          seed={call.peerUserId ?? activeCallId}
           size={46}
+          serverUrl={serverUrl ?? undefined}
           online
         />
         <View style={styles.meta}>
           <Text numberOfLines={1} style={[styles.name, { color: palette.text }]}>
-            {activeCall.peerName}
+            {peerName}
           </Text>
           <View style={styles.kindRow}>
-            {activeCall.kind === 'video' ? (
+            {call.kind === 'video' ? (
               <Video size={13} color={palette.accentText} />
             ) : (
               <Phone size={13} color={palette.accentText} />
             )}
             <Text style={[styles.sub, { color: palette.textSecondary }]}>
-              Incoming {activeCall.kind} call
+              {activePendingAction === 'accept'
+                ? 'Connecting…'
+                : activePendingAction === 'decline'
+                  ? 'Declining…'
+                  : `Incoming ${call.kind} call`}
             </Text>
           </View>
         </View>
         <View style={styles.buttons}>
           <Pressable
-            onPress={() => {
-              sendCallSignal(activeCall.peerUserId, activeCall.callId, 'decline');
-              clearActiveCall();
-            }}
+            accessibilityLabel="Decline incoming call"
+            disabled={activePendingAction !== null}
+            onPress={handleDecline}
             style={[styles.circleBtn, { backgroundColor: palette.danger }]}>
             <PhoneOff size={18} color="#FFFFFF" />
           </Pressable>
           <Pressable
-            onPress={() => {
-              sendCallSignal(activeCall.peerUserId, activeCall.callId, 'accept');
-              router.push({ pathname: '/call/[id]', params: { id: activeCall.callId } });
-            }}
+            accessibilityLabel="Accept incoming call"
+            disabled={activePendingAction !== null}
+            onPress={handleAccept}
             style={[styles.circleBtn, { backgroundColor: Brand.lime }]}>
-            <Phone size={18} color={Brand.limeInk} />
+            {activePendingAction === 'accept' ? (
+              <ActivityIndicator size="small" color={Brand.limeInk} />
+            ) : (
+              <Phone size={18} color={Brand.limeInk} />
+            )}
           </Pressable>
         </View>
       </GlassSurface>
@@ -96,7 +168,7 @@ const styles = StyleSheet.create({
   },
   name: {
     fontSize: 15,
-    lineHeight: 20,
+    lineHeight: 21,
     fontWeight: '800',
   },
   kindRow: {
@@ -106,7 +178,7 @@ const styles = StyleSheet.create({
   },
   sub: {
     fontSize: 12,
-    lineHeight: 16,
+    lineHeight: 17,
   },
   buttons: {
     flexDirection: 'row',

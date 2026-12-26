@@ -1,5 +1,5 @@
 import type { ComponentRef, ReactNode, RefObject } from 'react';
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 export type BlurTargetHandle = ComponentRef<typeof View> | null;
@@ -9,6 +9,8 @@ type BlurTargetContextValue = {
   defaultRef: RefObject<BlurTargetHandle>;
   /** Registers a tab screen's BlurTargetView ref under its route name. */
   registerTabTarget: (tabName: string, ref: RefObject<BlurTargetHandle>) => void;
+  /** Unregisters a tab screen's BlurTargetView ref if it is still the active entry. */
+  unregisterTabTarget: (tabName: string, ref: RefObject<BlurTargetHandle>) => void;
   /** Returns the BlurTargetView ref for the active tab route name. */
   getTabTarget: (tabName: string) => RefObject<BlurTargetHandle> | undefined;
 };
@@ -27,13 +29,20 @@ export function BlurTargetProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const unregisterTabTarget = useCallback((tabName: string, ref: RefObject<BlurTargetHandle>) => {
+    if (tabMapRef.current.get(tabName) === ref) {
+      tabMapRef.current.delete(tabName);
+      setVersion((v) => v + 1);
+    }
+  }, []);
+
   const getTabTarget = useCallback((tabName: string) => {
     return tabMapRef.current.get(tabName);
   }, []);
 
   const value = useMemo<BlurTargetContextValue>(
-    () => ({ defaultRef, registerTabTarget, getTabTarget }),
-    [getTabTarget, registerTabTarget]
+    () => ({ defaultRef, registerTabTarget, unregisterTabTarget, getTabTarget }),
+    [getTabTarget, registerTabTarget, unregisterTabTarget]
   );
 
   return <BlurTargetContext.Provider value={value}>{children}</BlurTargetContext.Provider>;
@@ -51,13 +60,17 @@ export function useTabBlurTarget(tabName: string): RefObject<BlurTargetHandle> |
 export function useRegisterTabBlurTarget(tabName: string): RefObject<BlurTargetHandle> {
   const ref = useRef<BlurTargetHandle>(null);
   const ctx = useContext(BlurTargetContext);
-  if (ctx) {
-    // Stable ref registration without triggering unnecessary re-renders during unmount.
-    const existing = ctx.getTabTarget(tabName);
-    if (existing !== ref) {
-      queueMicrotask(() => ctx.registerTabTarget(tabName, ref));
-    }
-  }
+  const registerTabTarget = ctx?.registerTabTarget;
+  const unregisterTabTarget = ctx?.unregisterTabTarget;
+
+  useEffect(() => {
+    if (!registerTabTarget || !unregisterTabTarget) return;
+    registerTabTarget(tabName, ref);
+    return () => {
+      unregisterTabTarget(tabName, ref);
+    };
+  }, [registerTabTarget, tabName, unregisterTabTarget]);
+
   return ref;
 }
 

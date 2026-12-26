@@ -3,7 +3,7 @@ import * as ImagePicker from 'expo-image-picker';
 import { LinearGradient } from 'expo-linear-gradient';
 import { ImagePlus, Minus, Plus, RotateCcw, Trash2, X } from 'lucide-react-native';
 import type { ComponentRef, RefObject } from 'react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { runOnJS } from 'react-native-reanimated';
@@ -54,14 +54,16 @@ export function ChatWallpaperSheet({
 }) {
   const { palette, isDark } = useRelayTheme();
   const [draft, setDraft] = useState<ChatWallpaperConfig>(initialConfig);
+  const [prevVisible, setPrevVisible] = useState(visible);
   const [trackWidth, setTrackWidth] = useState(240);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
       setDraft(initialConfig);
     }
-  }, [initialConfig, visible]);
+  }
 
   const setOpacityClamped = (value: number) => {
     const clamped = Math.max(0, Math.min(0.92, Math.round(value * 100) / 100));

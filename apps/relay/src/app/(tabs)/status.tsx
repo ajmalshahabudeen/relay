@@ -1,11 +1,12 @@
 import { BlurTargetView } from 'expo-blur';
 import { Plus, Send, X } from 'lucide-react-native';
-import { useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import {
+  FlatList,
   Modal,
+  Platform,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -15,16 +16,67 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RelayAvatar } from '@/components/avatar';
 import { StatusViewerModal } from '@/components/status-viewer-modal';
-import { BottomTabInset, Brand, Radii } from '@/constants/theme';
+import { BottomTabInset, Brand, Radii, type RelayPalette } from '@/constants/theme';
 import { formatConversationTime } from '@/lib/format';
 import { useRegisterTabBlurTarget } from '@/providers/blur-target-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
+import type { StatusItem } from '@/types/relay';
 
 const BG_SWATCHES = ['#0E0F13', '#19260B', '#1C2C3A', '#3B1D36', '#2B1D14', '#13312A'];
 
+const StatusRow = memo(function StatusRow({
+  item,
+  index,
+  currentUserId,
+  serverUrl,
+  palette,
+  onOpen,
+}: {
+  item: StatusItem;
+  index: number;
+  currentUserId: string | undefined;
+  serverUrl: string | null;
+  palette: RelayPalette;
+  onOpen: (idx: number) => void;
+}) {
+  return (
+    <Pressable
+      onPress={() => onOpen(index)}
+      style={({ pressed }) => [
+        styles.statusRow,
+        {
+          backgroundColor: pressed ? palette.backgroundSelected : palette.card,
+          borderColor: palette.border,
+        },
+      ]}>
+      <RelayAvatar
+        name={item.author?.name || 'User'}
+        image={item.author?.image}
+        seed={item.authorId}
+        size={44}
+        slotSize={52}
+        compact
+        statusRing={item.viewed ? 'viewed' : 'unviewed'}
+        serverUrl={serverUrl}
+      />
+      <View style={{ flex: 1, gap: 2 }}>
+        <Text style={[styles.cardTitle, { color: palette.text }]}>
+          {item.authorId === currentUserId ? 'You' : item.author?.name || 'Relay user'}
+        </Text>
+        <Text numberOfLines={1} style={[styles.cardSub, { color: palette.textSecondary }]}>
+          {item.text}
+        </Text>
+      </View>
+      <Text style={[styles.timeText, { color: palette.textMuted }]}>
+        {formatConversationTime(item.createdAt)}
+      </Text>
+    </Pressable>
+  );
+});
+
 export default function StatusScreen() {
-  const { user, statuses, refreshStatuses, createStatus, markStatusViewed } = useRelay();
+  const { user, serverUrl, statuses, refreshStatuses, createStatus, markStatusViewed } = useRelay();
   const { palette } = useRelayTheme();
   const blurTargetRef = useRegisterTabBlurTarget('status');
   const insets = useSafeAreaInsets();
@@ -37,7 +89,13 @@ export default function StatusScreen() {
   const [posting, setPosting] = useState(false);
   const [viewingIndex, setViewingIndex] = useState<number | null>(null);
 
-  const handlePost = async () => {
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    await refreshStatuses();
+    setRefreshing(false);
+  }, [refreshStatuses]);
+
+  const handlePost = useCallback(async () => {
     if (!draft.trim()) return;
     setPosting(true);
     const res = await createStatus({ text: draft.trim(), bgColor, audience });
@@ -46,29 +104,33 @@ export default function StatusScreen() {
       setDraft('');
       setComposerOpen(false);
     }
-  };
+  }, [audience, bgColor, createStatus, draft]);
 
-  return (
-    <View style={[styles.root, { backgroundColor: palette.background }]}>
-      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
-      <ScrollView
-        contentContainerStyle={{
-          paddingTop: Math.max(insets.top + 14, 24),
-          paddingHorizontal: 16,
-          paddingBottom: BottomTabInset + 24,
-          gap: 16,
-        }}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={async () => {
-              setRefreshing(true);
-              await refreshStatuses();
-              setRefreshing(false);
-            }}
-            tintColor={Brand.lime}
-          />
-        }>
+  const handleOpenStatus = useCallback((idx: number) => {
+    setViewingIndex(idx);
+  }, []);
+
+  const keyExtractor = useCallback((item: StatusItem) => item.id, []);
+
+  const renderStatus = useCallback(
+    ({ item, index }: { item: StatusItem; index: number }) => (
+      <StatusRow
+        item={item}
+        index={index}
+        currentUserId={user?.id}
+        serverUrl={serverUrl}
+        palette={palette}
+        onOpen={handleOpenStatus}
+      />
+    ),
+    [handleOpenStatus, palette, serverUrl, user?.id]
+  );
+
+  const ItemSeparator = useCallback(() => <View style={{ height: 8 }} />, []);
+
+  const listHeader = useMemo(
+    () => (
+      <View style={styles.headerStack}>
         <View style={styles.headerRow}>
           <Text style={[styles.pageTitle, { color: palette.text }]}>Status</Text>
           <Pressable
@@ -79,14 +141,19 @@ export default function StatusScreen() {
           </Pressable>
         </View>
 
-        {/* My status card */}
         <Pressable
           onPress={() => setComposerOpen(true)}
           style={[styles.myCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
           <View>
-            <RelayAvatar name={user?.name} image={user?.image} seed={user?.id} size={52} />
+            <RelayAvatar
+              name={user?.name}
+              image={user?.image}
+              seed={user?.id}
+              size={48}
+              serverUrl={serverUrl}
+            />
             <View style={[styles.plusDot, { backgroundColor: Brand.lime, borderColor: palette.card }]}>
-              <Plus size={12} color={Brand.limeInk} strokeWidth={3} />
+              <Plus size={11} color={Brand.limeInk} strokeWidth={3} />
             </View>
           </View>
           <View style={{ flex: 1, gap: 2 }}>
@@ -100,49 +167,63 @@ export default function StatusScreen() {
         <Text style={[styles.sectionLabel, { color: palette.textMuted }]}>
           RECENT UPDATES ({statuses.length})
         </Text>
+      </View>
+    ),
+    [palette, serverUrl, statuses.length, user?.id, user?.image, user?.name]
+  );
 
-        {statuses.length === 0 ? (
-          <View style={[styles.emptyCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
-            <Text style={[styles.cardTitle, { color: palette.text }]}>Quiet right now</Text>
-            <Text style={[styles.cardSub, { color: palette.textSecondary, textAlign: 'center' }]}>
-              Status updates disappear automatically after 24 hours.
-            </Text>
-          </View>
-        ) : (
-          <View style={styles.list}>
-            {statuses.map((s, idx) => (
-              <Pressable
-                key={s.id}
-                onPress={() => setViewingIndex(idx)}
-                style={[styles.statusRow, { backgroundColor: palette.card, borderColor: palette.border }]}>
-                <RelayAvatar
-                  name={s.author?.name || 'User'}
-                  image={s.author?.image}
-                  seed={s.authorId}
-                  size={46}
-                  statusRing={s.viewed ? 'viewed' : 'unviewed'}
-                />
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[styles.cardTitle, { color: palette.text }]}>
-                    {s.authorId === user?.id ? 'You' : s.author?.name || 'Relay user'}
-                  </Text>
-                  <Text numberOfLines={1} style={[styles.cardSub, { color: palette.textSecondary }]}>
-                    {s.text}
-                  </Text>
-                </View>
-                <Text style={[styles.timeText, { color: palette.textMuted }]}>
-                  {formatConversationTime(s.createdAt)}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        )}
-      </ScrollView>
+  const listEmpty = useMemo(
+    () => (
+      <View style={[styles.emptyCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+        <Text style={[styles.cardTitle, { color: palette.text }]}>Quiet right now</Text>
+        <Text style={[styles.cardSub, { color: palette.textSecondary, textAlign: 'center' }]}>
+          Status updates disappear automatically after 24 hours.
+        </Text>
+      </View>
+    ),
+    [palette]
+  );
+
+  return (
+    <View style={[styles.root, { backgroundColor: palette.background }]}>
+      <BlurTargetView ref={blurTargetRef} style={{ flex: 1 }}>
+        <FlatList
+          data={statuses}
+          keyExtractor={keyExtractor}
+          renderItem={renderStatus}
+          ItemSeparatorComponent={ItemSeparator}
+          ListHeaderComponent={listHeader}
+          ListEmptyComponent={listEmpty}
+          initialNumToRender={12}
+          maxToRenderPerBatch={10}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
+          contentContainerStyle={{
+            paddingTop: Math.max(insets.top + 14, 24),
+            paddingHorizontal: 16,
+            paddingBottom: BottomTabInset + 24,
+          }}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void handleRefresh()}
+              tintColor={Brand.lime}
+            />
+          }
+        />
       </BlurTargetView>
 
       {/* Composer modal */}
       <Modal visible={composerOpen} animationType="slide" onRequestClose={() => setComposerOpen(false)}>
-        <View style={[styles.composer, { backgroundColor: bgColor, paddingTop: Math.max(insets.top + 12, 24), paddingBottom: Math.max(insets.bottom + 16, 24) }]}>
+        <View
+          style={[
+            styles.composer,
+            {
+              backgroundColor: bgColor,
+              paddingTop: Math.max(insets.top + 12, 24),
+              paddingBottom: Math.max(insets.bottom + 16, 24),
+            },
+          ]}>
           <View style={styles.composerTop}>
             <Pressable
               onPress={() => setComposerOpen(false)}
@@ -157,8 +238,7 @@ export default function StatusScreen() {
                   style={[
                     styles.audChip,
                     {
-                      backgroundColor:
-                        audience === a ? Brand.lime : 'rgba(255,255,255,0.14)',
+                      backgroundColor: audience === a ? Brand.lime : 'rgba(255,255,255,0.14)',
                     },
                   ]}>
                   <Text
@@ -231,42 +311,46 @@ export default function StatusScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  headerStack: {
+    gap: 14,
+    marginBottom: 10,
+  },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   pageTitle: {
-    fontSize: 30,
+    fontSize: 28,
     fontWeight: '900',
-    letterSpacing: -1,
+    letterSpacing: -0.9,
   },
   addBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     borderRadius: Radii.pill,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
   },
   addBtnText: {
-    fontSize: 13,
+    fontSize: 12.5,
     fontWeight: '800',
   },
   myCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    padding: 14,
-    borderRadius: 24,
+    gap: 12,
+    padding: 12,
+    borderRadius: 20,
     borderWidth: StyleSheet.hairlineWidth,
   },
   plusDot: {
     position: 'absolute',
-    right: -2,
-    bottom: -2,
-    width: 22,
-    height: 22,
+    right: -1,
+    bottom: -1,
+    width: 20,
+    height: 20,
     borderRadius: 999,
     borderWidth: 2,
     alignItems: 'center',
@@ -276,36 +360,30 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.9,
-    marginTop: 4,
+    marginTop: 2,
   },
-  list: { gap: 8 },
   statusRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: 22,
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 18,
     borderWidth: StyleSheet.hairlineWidth,
   },
-  ring: {
-    padding: 2,
-    borderRadius: 19,
-    borderWidth: 2,
-    borderColor: Brand.lime,
-  },
   cardTitle: {
-    fontSize: 15,
-    fontWeight: '800',
+    fontSize: 14.5,
+    fontWeight: '700',
   },
   cardSub: {
-    fontSize: 13,
+    fontSize: 12.5,
   },
   timeText: {
     fontSize: 11,
   },
   emptyCard: {
-    padding: 28,
-    borderRadius: 24,
+    padding: 26,
+    borderRadius: 22,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
     gap: 6,
@@ -365,47 +443,5 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  viewer: {
-    flex: 1,
-    paddingHorizontal: 20,
-  },
-  viewerBar: {
-    height: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.24)',
-    overflow: 'hidden',
-    marginBottom: 14,
-  },
-  viewerProgress: {
-    width: '100%',
-    height: '100%',
-  },
-  viewerHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  viewerAuthor: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  viewerTime: {
-    color: 'rgba(255,255,255,0.7)',
-    fontSize: 12,
-  },
-  viewerCenter: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 16,
-  },
-  viewerText: {
-    color: '#FFFFFF',
-    fontSize: 32,
-    fontWeight: '900',
-    textAlign: 'center',
-    lineHeight: 40,
   },
 });

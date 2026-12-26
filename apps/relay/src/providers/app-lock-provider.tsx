@@ -51,6 +51,7 @@ type AppLockContextValue = {
   updateTimeout: (seconds: number) => Promise<{ ok: true } | { ok: false; message: string }>;
   unlock: () => Promise<boolean>;
   lockNow: () => void;
+  setCallActive: (active: boolean) => void;
   refreshSecurity: () => Promise<DeviceSecurityCapabilities>;
 };
 
@@ -65,7 +66,13 @@ const EMPTY_SECURITY: DeviceSecurityCapabilities = {
 
 const AppLockContext = createContext<AppLockContextValue | null>(null);
 
-export function AppLockProvider({ children }: { children: ReactNode }) {
+export function AppLockProvider({
+  children,
+  bypassLock = false,
+}: {
+  children: ReactNode;
+  bypassLock?: boolean;
+}) {
   const { hydrated: relayHydrated, user, logout } = useRelay();
   const { palette } = useRelayTheme();
 
@@ -74,6 +81,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   const [timeoutSec, setTimeoutSec] = useState(DEFAULT_APP_LOCK_TIMEOUT_SEC);
   const [locked, setLocked] = useState(false);
   const [privacyVeil, setPrivacyVeil] = useState(false);
+  const [callActive, setCallActiveState] = useState(false);
   const [security, setSecurity] = useState<DeviceSecurityCapabilities>(EMPTY_SECURITY);
   const [authenticating, setAuthenticating] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
@@ -83,20 +91,61 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
   const lockedRef = useRef(false);
   const timeoutRef = useRef(DEFAULT_APP_LOCK_TIMEOUT_SEC);
   const userRef = useRef(user);
+  const bypassLockRef = useRef(bypassLock);
+  const callActiveRef = useRef(false);
   const prevHadUserRef = useRef(false);
   const backgroundedAtRef = useRef<number | null>(null);
   const authPromptInFlightRef = useRef(false);
   const lastUnlockedAtRef = useRef(0);
   const autoPromptedRef = useRef(false);
-
-  enabledRef.current = enabled;
-  lockedRef.current = locked;
-  timeoutRef.current = timeoutSec;
-  userRef.current = user;
+  const mountedRef = useRef(true);
+  const timersRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set());
 
   useEffect(() => {
-    setAppLockedFlag(locked || (enabled && privacyVeil));
-  }, [enabled, locked, privacyVeil]);
+    enabledRef.current = enabled;
+    lockedRef.current = locked;
+    timeoutRef.current = timeoutSec;
+    userRef.current = user;
+    bypassLockRef.current = bypassLock;
+    callActiveRef.current = callActive;
+  }, [bypassLock, callActive, enabled, locked, timeoutSec, user]);
+
+  const clearAllTimers = useCallback(() => {
+    for (const handle of timersRef.current) {
+      clearTimeout(handle);
+    }
+    timersRef.current.clear();
+  }, []);
+
+  const scheduleTimeout = useCallback((fn: () => void, ms: number) => {
+    const handle = setTimeout(() => {
+      timersRef.current.delete(handle);
+      fn();
+    }, ms);
+    timersRef.current.add(handle);
+    return handle;
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearAllTimers();
+    };
+  }, [clearAllTimers]);
+
+  const setCallActive = useCallback((active: boolean) => {
+    callActiveRef.current = active;
+    setCallActiveState(active);
+    if (active) {
+      setPrivacyVeil(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const bypassed = bypassLock || callActive;
+    setAppLockedFlag(!bypassed && (locked || (enabled && privacyVeil)));
+  }, [bypassLock, callActive, enabled, locked, privacyVeil]);
 
   const refreshSecurity = useCallback(async () => {
     const caps = await getDeviceSecurityCapabilities();
@@ -143,6 +192,8 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     }
     if (prevHadUserRef.current || lockedRef.current) {
       prevHadUserRef.current = false;
+      clearAllTimers();
+      authPromptInFlightRef.current = false;
       setLocked(false);
       setPrivacyVeil(false);
       setAuthError(null);
@@ -150,7 +201,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       setEnabled(false);
       void secureDelete(SECURE_KEYS.appLockEnabled);
     }
-  }, [hydrated, relayHydrated, user]);
+  }, [clearAllTimers, hydrated, relayHydrated, user]);
 
   const unlock = useCallback(async (): Promise<boolean> => {
     if (authPromptInFlightRef.current) return false;
@@ -163,10 +214,14 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
 
     // Keep the ignore guard up briefly after OS prompt dismisses so Android/iOS
     // activity-resume jitter doesn't re-lock right after a successful unlock.
-    setAuthenticating(false);
-    setTimeout(() => {
+    if (mountedRef.current) {
+      setAuthenticating(false);
+    }
+    scheduleTimeout(() => {
       authPromptInFlightRef.current = false;
     }, 550);
+
+    if (!mountedRef.current) return outcome.ok;
 
     if (outcome.ok) {
       lastUnlockedAtRef.current = Date.now();
@@ -185,24 +240,31 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       setMissingLockOnUnlock(true);
     }
     return false;
-  }, []);
+  }, [scheduleTimeout]);
 
   // Automatically trigger the device unlock prompt once when entering the locked state.
   useEffect(() => {
     if (!hydrated || !relayHydrated || !user) return;
+    if (bypassLock || callActive) return;
     if (locked && !autoPromptedRef.current && !authPromptInFlightRef.current) {
       autoPromptedRef.current = true;
+      const timers = timersRef.current;
       const t = setTimeout(() => {
-        if (lockedRef.current && !authPromptInFlightRef.current) {
+        timers.delete(t);
+        if (lockedRef.current && !authPromptInFlightRef.current && !bypassLockRef.current && !callActiveRef.current) {
           void unlock();
         }
       }, 220);
-      return () => clearTimeout(t);
+      timers.add(t);
+      return () => {
+        clearTimeout(t);
+        timers.delete(t);
+      };
     }
     if (!locked) {
       autoPromptedRef.current = false;
     }
-  }, [hydrated, locked, relayHydrated, unlock, user]);
+  }, [bypassLock, callActive, hydrated, locked, relayHydrated, unlock, user]);
 
   // Watch AppState for opaque app-switcher veil and timed background auto-lock.
   useEffect(() => {
@@ -218,9 +280,14 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      // Never veil or re-lock while the OS biometric prompt or an external
-      // file/photo/camera picker or share sheet is active.
-      if (authPromptInFlightRef.current || isAppLockSuppressed()) {
+      // Never veil or re-lock while the OS biometric prompt, an active call,
+      // or an external file/photo/camera picker or share sheet is active.
+      if (
+        authPromptInFlightRef.current ||
+        bypassLockRef.current ||
+        callActiveRef.current ||
+        isAppLockSuppressed()
+      ) {
         if (nextState === 'active') {
           backgroundedAtRef.current = null;
           setPrivacyVeil(false);
@@ -275,7 +342,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
 
     authPromptInFlightRef.current = true;
     const outcome = await authenticateWithDeviceLock('Enable Relay App Lock');
-    setTimeout(() => {
+    scheduleTimeout(() => {
       authPromptInFlightRef.current = false;
     }, 550);
 
@@ -285,17 +352,19 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
 
     lastUnlockedAtRef.current = Date.now();
     await secureSet(SECURE_KEYS.appLockEnabled, '1');
-    setEnabled(true);
-    setLocked(false);
-    setPrivacyVeil(false);
+    if (mountedRef.current) {
+      setEnabled(true);
+      setLocked(false);
+      setPrivacyVeil(false);
+    }
     hapticSuccess();
     return { ok: true };
-  }, [refreshSecurity]);
+  }, [refreshSecurity, scheduleTimeout]);
 
   const disableLock = useCallback(async (): Promise<{ ok: true } | { ok: false; message: string }> => {
     authPromptInFlightRef.current = true;
     const outcome = await authenticateWithDeviceLock('Turn off Relay App Lock');
-    setTimeout(() => {
+    scheduleTimeout(() => {
       authPromptInFlightRef.current = false;
     }, 550);
 
@@ -304,13 +373,15 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
     }
 
     await secureDelete(SECURE_KEYS.appLockEnabled);
-    setEnabled(false);
-    setLocked(false);
-    setPrivacyVeil(false);
-    setAuthError(null);
+    if (mountedRef.current) {
+      setEnabled(false);
+      setLocked(false);
+      setPrivacyVeil(false);
+      setAuthError(null);
+    }
     hapticSelection();
     return { ok: true };
-  }, []);
+  }, [scheduleTimeout]);
 
   const updateTimeout = useCallback(
     async (seconds: number): Promise<{ ok: true } | { ok: false; message: string }> => {
@@ -318,7 +389,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       if (enabledRef.current && safe > timeoutRef.current) {
         authPromptInFlightRef.current = true;
         const outcome = await authenticateWithDeviceLock('Change auto-lock timer');
-        setTimeout(() => {
+        scheduleTimeout(() => {
           authPromptInFlightRef.current = false;
         }, 550);
         if (!outcome.ok) {
@@ -327,11 +398,13 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
         lastUnlockedAtRef.current = Date.now();
       }
       await secureSet(SECURE_KEYS.appLockTimeoutSec, String(safe));
-      setTimeoutSec(safe);
+      if (mountedRef.current) {
+        setTimeoutSec(safe);
+      }
       hapticSelection();
       return { ok: true };
     },
-    []
+    [scheduleTimeout]
   );
 
   const lockNow = useCallback(() => {
@@ -356,6 +429,7 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       updateTimeout,
       unlock,
       lockNow,
+      setCallActive,
       refreshSecurity,
     }),
     [
@@ -369,13 +443,16 @@ export function AppLockProvider({ children }: { children: ReactNode }) {
       locked,
       refreshSecurity,
       security,
+      setCallActive,
       timeoutSec,
       unlock,
       updateTimeout,
     ]
   );
 
-  const showOverlay = Boolean(user && (locked || (enabled && privacyVeil)));
+  const showOverlay = Boolean(
+    user && !bypassLock && !callActive && (locked || (enabled && privacyVeil))
+  );
 
   return (
     <AppLockContext.Provider value={value}>

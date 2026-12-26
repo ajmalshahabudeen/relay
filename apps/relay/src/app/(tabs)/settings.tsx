@@ -13,14 +13,17 @@ import {
   Copy,
   Database,
   Download,
+  FolderOpen,
   Image as ImageIcon,
   Lock,
   LogOut,
   MonitorSmartphone,
   Moon,
+  PhoneCall,
   QrCode,
   Radar,
   RefreshCw,
+  RotateCcw,
   Send,
   Share2,
   ShieldAlert,
@@ -57,14 +60,38 @@ import { SignalDiagnosticsOverlay, SignalPill } from '@/components/signal-pill';
 import { BottomTabInset, Brand, Fonts, Radii } from '@/constants/theme';
 import { relayDb } from '@/db/database';
 import { LOCK_TIMEOUT_OPTIONS, withAppLockSuppressed } from '@/lib/app-lock';
+import {
+  getBackgroundTaskStatus,
+  registerBackgroundSyncTask,
+  unregisterBackgroundSyncTask,
+  type BackgroundTaskStatus,
+} from '@/lib/background-tasks';
 import { buildUserInviteLink } from '@/lib/deep-link';
+import { formatBytes } from '@/lib/format';
 import { hapticError, hapticSelection, hapticSuccess } from '@/lib/haptics';
 import {
   getNotificationPermissionStatus,
+  openNotificationSettings,
   requestNotificationPermission,
   sendTestPush,
 } from '@/lib/push-notifications';
-import { SECURE_KEYS, secureDelete, secureGet, secureSet } from '@/lib/secure-storage';
+import {
+  getRelayStorageUsage,
+  sweepRelayCache,
+  type RelayStorageUsage,
+} from '@/lib/relay-folders';
+import {
+  SECURE_KEYS,
+  getAutoSaveGallery,
+  getBackgroundSyncEnabled,
+  getRelayOnlyCalls,
+  secureDelete,
+  secureGet,
+  secureSet,
+  setAutoSaveGallery,
+  setBackgroundSyncEnabled,
+  setRelayOnlyCalls,
+} from '@/lib/secure-storage';
 import {
   DEFAULT_WALLPAPER,
   describeWallpaper,
@@ -78,6 +105,7 @@ import { useRelayTheme } from '@/providers/theme-provider';
 import type { ChatWallpaperConfig, PrivacyLastSeen, ThemeMode } from '@/types/relay';
 
 export default function SettingsScreen() {
+  const relay = useRelay();
   const {
     user,
     users,
@@ -95,7 +123,17 @@ export default function SettingsScreen() {
     logout,
     activePushTransport,
     syncPushRegistration,
-  } = useRelay();
+  } = relay;
+  const extendedRelay = relay as typeof relay & {
+    jobMetrics?: {
+      queuedCount: number;
+      runningCount: number;
+      failedCount: number;
+      pausedReason: string | null;
+    };
+    retryAllFailedJobs?: () => Promise<void>;
+    sweepCacheNow?: () => Promise<{ removedFiles: number; freedBytes: number }>;
+  };
   const appLock = useAppLock();
   const { mode, resolved, palette, setMode } = useRelayTheme();
   const { currentVersion, checking: checkingUpdate, lastResult: updateResult, checkNow } =
@@ -112,6 +150,12 @@ export default function SettingsScreen() {
   const [blocksOpen, setBlocksOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [stats, setStats] = useState({ messages: 0, conversations: 0, outbox: 0 });
+  const jobMetrics = extendedRelay.jobMetrics ?? {
+    queuedCount: stats.outbox,
+    runningCount: 0,
+    failedCount: 0,
+    pausedReason: null,
+  };
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [lockMessage, setLockMessage] = useState<string | null>(null);
   const [notifPermission, setNotifPermission] = useState<'granted' | 'denied' | 'undetermined' | 'unsupported'>('undetermined');
@@ -127,15 +171,52 @@ export default function SettingsScreen() {
   const [wallpaperOpen, setWallpaperOpen] = useState(false);
   const [globalWallpaper, setGlobalWallpaperState] =
     useState<ChatWallpaperConfig>(DEFAULT_WALLPAPER);
+  const [storageUsage, setStorageUsage] = useState<RelayStorageUsage | null>(null);
+  const [clearingTempCache, setClearingTempCache] = useState(false);
+  const [storageStatusMsg, setStorageStatusMsg] = useState<string | null>(null);
+  const [autoSaveGallery, setAutoSaveGalleryState] = useState(false);
+  const [backgroundSync, setBackgroundSyncState] = useState(true);
+  const [bgTaskStatus, setBgTaskStatus] = useState<BackgroundTaskStatus>('available');
+  const [relayOnlyCalls, setRelayOnlyCallsState] = useState(false);
+  const [retryingJobs, setRetryingJobs] = useState(false);
+  const [taskStatusMsg, setTaskStatusMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    void relayDb.estimateStats().then(setStats);
-    void getGlobalWallpaper().then(setGlobalWallpaperState);
-    void getNotificationPermissionStatus().then(setNotifPermission);
+    let active = true;
+    void relayDb.estimateStats().then((s) => {
+      if (active) setStats(s);
+    });
+    void getGlobalWallpaper().then((w) => {
+      if (active) setGlobalWallpaperState(w);
+    });
+    void getNotificationPermissionStatus().then((p) => {
+      if (active) setNotifPermission(p);
+    });
     void secureGet(SECURE_KEYS.pushEndpoint).then((val) => {
+      if (!active) return;
       setSavedPushEndpoint(val);
       setPushEndpointDraft(val ?? '');
     });
+    void getRelayStorageUsage()
+      .then((u) => {
+        if (active) setStorageUsage(u);
+      })
+      .catch(() => {});
+    void getAutoSaveGallery().then((v) => {
+      if (active) setAutoSaveGalleryState(v);
+    });
+    void getBackgroundSyncEnabled().then((v) => {
+      if (active) setBackgroundSyncState(v);
+    });
+    void getBackgroundTaskStatus().then((st) => {
+      if (active) setBgTaskStatus(st);
+    });
+    void getRelayOnlyCalls().then((v) => {
+      if (active) setRelayOnlyCallsState(v);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handlePickAvatar = async (useCamera: boolean) => {
@@ -307,6 +388,83 @@ export default function SettingsScreen() {
     setStats(await relayDb.estimateStats());
     if (Platform.OS === 'web') return;
     Alert.alert('Storage cleared', 'Saved messages on this device have been cleared.');
+  };
+
+  const handleClearTempCache = async () => {
+    if (clearingTempCache) return;
+    setClearingTempCache(true);
+    setStorageStatusMsg(null);
+    try {
+      const res = extendedRelay.sweepCacheNow
+        ? await extendedRelay.sweepCacheNow()
+        : await sweepRelayCache({ maxAgeHours: 0 }).then((r) => ({
+            removedFiles: r.deletedFiles,
+            freedBytes: r.freedBytes,
+          }));
+      const usage = await getRelayStorageUsage().catch(() => null);
+      if (usage) setStorageUsage(usage);
+      hapticSuccess();
+      setStorageStatusMsg(
+        res.removedFiles > 0
+          ? `Cleared ${res.removedFiles} temp file${res.removedFiles === 1 ? '' : 's'} (${formatBytes(res.freedBytes)}).`
+          : 'Temporary cache is already clean.'
+      );
+    } catch {
+      hapticError();
+      setStorageStatusMsg('Could not clear temporary cache right now.');
+    } finally {
+      setClearingTempCache(false);
+    }
+  };
+
+  const handleToggleAutoSaveGallery = async (next: boolean) => {
+    setAutoSaveGalleryState(next);
+    await setAutoSaveGallery(next);
+    hapticSelection();
+  };
+
+  const handleToggleBackgroundSync = async (next: boolean) => {
+    setTaskStatusMsg(null);
+    setBackgroundSyncState(next);
+    await setBackgroundSyncEnabled(next);
+    hapticSelection();
+    if (next) {
+      const res = await registerBackgroundSyncTask();
+      setBgTaskStatus(res.status);
+      if (!res.registered) {
+        setTaskStatusMsg(
+          res.status === 'expo_go'
+            ? 'Periodic background sync activates in full installed builds.'
+            : res.status === 'web'
+              ? 'Background sync is not available in the browser.'
+              : 'Could not register OS background sync right now.'
+        );
+      }
+    } else {
+      await unregisterBackgroundSyncTask();
+    }
+  };
+
+  const handleToggleRelayOnlyCalls = async (next: boolean) => {
+    setRelayOnlyCallsState(next);
+    await setRelayOnlyCalls(next);
+    hapticSelection();
+  };
+
+  const handleRetryFailedJobs = async () => {
+    if (!extendedRelay.retryAllFailedJobs || retryingJobs) return;
+    setRetryingJobs(true);
+    setTaskStatusMsg(null);
+    try {
+      await extendedRelay.retryAllFailedJobs();
+      hapticSuccess();
+      setTaskStatusMsg('Retrying failed tasks in the background.');
+    } catch {
+      hapticError();
+      setTaskStatusMsg('Could not retry failed tasks right now.');
+    } finally {
+      setRetryingJobs(false);
+    }
   };
 
   const handleSignOut = async () => {
@@ -842,6 +1000,178 @@ export default function SettingsScreen() {
           </View>
         </View>
 
+        {/* STORAGE & FOLDERS */}
+        <Text style={[styles.section, { color: palette.textMuted }]}>STORAGE &amp; FOLDERS</Text>
+        <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, gap: 12 }]}>
+          <View style={styles.rowBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+              <FolderOpen size={17} color={palette.accentText} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>Relay media folders</Text>
+                <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                  {storageUsage
+                    ? `${formatBytes(storageUsage.totalBytes)} across ${storageUsage.filesCount} file${storageUsage.filesCount === 1 ? '' : 's'}`
+                    : 'Calculating folder usage…'}
+                </Text>
+              </View>
+            </View>
+            <Pressable
+              disabled={clearingTempCache}
+              onPress={() => void handleClearTempCache()}
+              style={[
+                styles.pillBtn,
+                {
+                  backgroundColor: palette.backgroundElement,
+                  borderColor: palette.borderStrong,
+                  opacity: clearingTempCache ? 0.7 : 1,
+                },
+              ]}>
+              {clearingTempCache ? (
+                <ActivityIndicator size="small" color={palette.accentText} />
+              ) : (
+                <Trash2 size={13} color={palette.danger} />
+              )}
+              <Text style={[styles.pillBtnText, { color: palette.text }]}>Clear temp cache</Text>
+            </Pressable>
+          </View>
+
+          {storageUsage ? (
+            <View style={styles.usageGrid}>
+              {[
+                { label: 'Images', bytes: storageUsage.folders.images },
+                { label: 'Video', bytes: storageUsage.folders.video },
+                { label: 'Audio', bytes: storageUsage.folders.audio },
+                { label: 'Voice notes', bytes: storageUsage.folders.voiceNotes },
+                { label: 'Documents', bytes: storageUsage.folders.documents },
+                { label: 'Cache', bytes: storageUsage.folders.sharedCache },
+              ].map((item) => (
+                <View
+                  key={item.label}
+                  style={[styles.usageCell, { backgroundColor: palette.backgroundElement }]}>
+                  <Text style={[styles.cardSub, { color: palette.textMuted }]}>{item.label}</Text>
+                  <Text style={[styles.usageValue, { color: palette.text }]}>
+                    {formatBytes(item.bytes)}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {storageStatusMsg ? (
+            <Text style={[styles.cardSub, { color: palette.accentText }]}>{storageStatusMsg}</Text>
+          ) : null}
+
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>
+                Auto-save media to gallery
+              </Text>
+              <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                Export downloaded photos and videos to your device gallery
+              </Text>
+            </View>
+            <Switch
+              value={autoSaveGallery}
+              onValueChange={(v) => void handleToggleAutoSaveGallery(v)}
+              trackColor={{ true: Brand.lime }}
+            />
+          </View>
+        </View>
+
+        {/* BACKGROUND & TASKS */}
+        <Text style={[styles.section, { color: palette.textMuted }]}>BACKGROUND &amp; TASKS</Text>
+        <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, gap: 14 }]}>
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>Background sync</Text>
+              <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                {bgTaskStatus === 'available'
+                  ? 'Periodic catch-up and cleanup while closed'
+                  : bgTaskStatus === 'expo_go'
+                    ? 'Active in full installed app builds'
+                    : bgTaskStatus === 'restricted'
+                      ? 'Restricted by device battery settings'
+                      : bgTaskStatus === 'web'
+                        ? 'Unavailable in browser tabs'
+                        : 'Runs on app open and reconnect'}
+              </Text>
+            </View>
+            <Switch
+              value={backgroundSync}
+              onValueChange={(v) => void handleToggleBackgroundSync(v)}
+              trackColor={{ true: Brand.lime }}
+            />
+          </View>
+
+          <View style={[styles.storageRow, { backgroundColor: palette.backgroundElement }]}>
+            <RefreshCw size={15} color={palette.accentText} />
+            <Text style={[styles.cardSub, { color: palette.textSecondary, flex: 1 }]}>
+              Queue: {jobMetrics.queuedCount} waiting · {jobMetrics.runningCount} active ·{' '}
+              {jobMetrics.failedCount} failed
+              {jobMetrics.pausedReason ? ` (${jobMetrics.pausedReason})` : ''}
+            </Text>
+            {jobMetrics.failedCount > 0 ? (
+              <Pressable
+                disabled={retryingJobs}
+                onPress={() => void handleRetryFailedJobs()}
+                style={[
+                  styles.pillBtn,
+                  {
+                    backgroundColor: Brand.lime,
+                    borderColor: Brand.lime,
+                    paddingHorizontal: 10,
+                    paddingVertical: 5,
+                    opacity: retryingJobs ? 0.7 : 1,
+                  },
+                ]}>
+                <RotateCcw size={12} color={Brand.limeInk} />
+                <Text style={[styles.pillBtnText, { color: Brand.limeInk, fontSize: 11 }]}>
+                  Retry failed
+                </Text>
+              </Pressable>
+            ) : null}
+          </View>
+
+          {taskStatusMsg ? (
+            <Text style={[styles.cardSub, { color: palette.accentText }]}>{taskStatusMsg}</Text>
+          ) : null}
+
+          <Pressable
+            onPress={() => {
+              void openNotificationSettings({ fullScreenIntent: true });
+            }}
+            style={styles.navRow}>
+            <View style={[styles.navLeft, { flex: 1 }]}>
+              <PhoneCall size={18} color={palette.textSecondary} />
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.cardTitle, { color: palette.text }]}>
+                  Call full-screen alerts
+                </Text>
+                <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                  Allow incoming calls to appear over the lock screen
+                </Text>
+              </View>
+            </View>
+            <ChevronRight size={16} color={palette.textMuted} />
+          </Pressable>
+
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.cardTitle, { color: palette.text }]}>
+                Relay calls through server
+              </Text>
+              <Text style={[styles.cardSub, { color: palette.textSecondary }]}>
+                Hide your direct IP address on calls (uses TURN relay)
+              </Text>
+            </View>
+            <Switch
+              value={relayOnlyCalls}
+              onValueChange={(v) => void handleToggleRelayOnlyCalls(v)}
+              trackColor={{ true: Brand.lime }}
+            />
+          </View>
+        </View>
+
         {/* APP UPDATES */}
         <Text style={[styles.section, { color: palette.textMuted }]}>APP UPDATES</Text>
         <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border, gap: 14 }]}>
@@ -929,11 +1259,11 @@ export default function SettingsScreen() {
           <ShieldAlert size={18} color={palette.warning} />
           <View style={{ flex: 1, gap: 2 }}>
             <Text style={[styles.cardTitle, { color: palette.text }]}>
-              Privacy notice (preview)
+              Security &amp; transport
             </Text>
             <Text style={[styles.cardSub, { color: palette.textSecondary, lineHeight: 18 }]}>
-              Messages stay on your own private server. Full end-to-end lock and locked device
-              storage are planned for a future update — avoid sharing sensitive secrets for now.
+              Encrypted in transit over HTTPS/WSS. End-to-end encryption is planned — avoid
+              sharing sensitive secrets until it is enabled.
             </Text>
           </View>
         </View>
@@ -1414,6 +1744,22 @@ const styles = StyleSheet.create({
     gap: 10,
     padding: 12,
     borderRadius: 16,
+  },
+  usageGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  usageCell: {
+    width: '31%',
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  usageValue: {
+    fontSize: 12,
+    fontWeight: '800',
   },
   noticeCard: {
     flexDirection: 'row',

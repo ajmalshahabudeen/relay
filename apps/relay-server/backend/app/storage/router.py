@@ -71,18 +71,24 @@ def acquire_inflight(provider_id: str, size_bytes: int) -> None:
                 pass
 
 
+_RELEASE_INFLIGHT_LUA = """
+local v = redis.call('DECRBY', KEYS[1], ARGV[1])
+if v <= 0 then
+  redis.call('DEL', KEYS[1])
+  return 0
+end
+return v
+"""
+
+
 def release_inflight(provider_id: str, size_bytes: int) -> None:
     client = None
     try:
         client = create_redis_client()
         ckey = f"{INFLIGHT_COUNT_PREFIX}{provider_id}"
         bkey = f"{INFLIGHT_BYTES_PREFIX}{provider_id}"
-        new_count = int(client.decr(ckey, 1))
-        if new_count <= 0:
-            client.delete(ckey)
-        new_bytes = int(client.decrby(bkey, max(0, int(size_bytes))))
-        if new_bytes <= 0:
-            client.delete(bkey)
+        client.eval(_RELEASE_INFLIGHT_LUA, 1, ckey, 1)
+        client.eval(_RELEASE_INFLIGHT_LUA, 1, bkey, max(0, int(size_bytes)))
     except Exception as exc:
         logger.debug("In-flight release skipped: %s", exc)
     finally:

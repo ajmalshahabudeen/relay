@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     spool_dir: str = "/spool"
     spool_max_file_bytes: int = 2 * 1024 * 1024 * 1024  # 2 GiB default safety cap per encrypted blob
     spool_orphan_max_age_seconds: int = 7200  # 2 hours
+    failed_spool_retention_seconds: int = 86400  # 24 hours before failed spool blobs can be reaped
+    media_ticket_ttl_seconds: int = 300
+    media_chunk_size_bytes: int = 1 * 1024 * 1024  # 1 MiB default chunk size
+    media_max_chunks: int = 4096
+    media_upload_ttl_hours: int = 24
+    media_per_user_quota_bytes: int = 5 * 1024 * 1024 * 1024  # 5 GiB active per-user quota
     # Persistent Docker storage directory for user profile photos
     avatars_dir: str = "/avatars"
     avatar_max_bytes: int = 8 * 1024 * 1024  # 8 MiB safety cap per profile photo
@@ -70,9 +76,18 @@ class Settings(BaseSettings):
     storage_circuit_cooldown_seconds: int = 300
     storage_parallel_workers: int = 4
 
+    # Calls & TURN relay (RFC 8489 / coturn TURN REST HMAC-SHA1 ephemeral credentials)
+    turn_secret: str = ""
+    turn_realm: str = "relay.local"
+    turn_urls: str = ""
+    turn_ttl_seconds: int = 3600
+    call_ring_timeout_seconds: int = 45
+    call_signal_ttl_seconds: int = 120
+
     # Push notifications (self-hosted Relay WS + optional UnifiedPush/ntfy work with ZERO Firebase;
     # optional FCM HTTP v1 / APNs / Expo Push drivers activate only when credentials are provided)
     push_enabled: bool = True
+    push_allow_private_http: bool = False
     push_default_ntfy_url: str = ""
     push_default_ntfy_token: str = ""
     push_http_timeout_seconds: float = 8.0
@@ -98,7 +113,9 @@ class Settings(BaseSettings):
     auto_repair_cooldown_seconds: int = 300
     max_repairs_per_hour: int = 3
     required_db_tables: str = (
-        "user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,pushDevice"
+        "user,session,account,verification,passkey,organization,member,invitation,twoFactor,"
+        "storageProvider,relayFile,relayFileChunk,relayFileRecipient,pushDevice,device,"
+        "outboxJob,pollVote,callSignalQueue,statusView,userReport"
     )
 
     @property
@@ -119,6 +136,14 @@ class Settings(BaseSettings):
             name.strip()
             for name in self.required_db_tables.split(",")
             if name.strip()
+        ]
+
+    @property
+    def turn_url_list(self) -> list[str]:
+        return [
+            entry.strip()
+            for entry in self.turn_urls.split(",")
+            if entry.strip()
         ]
 
 

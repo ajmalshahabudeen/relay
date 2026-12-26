@@ -28,13 +28,15 @@ export function StatusViewerModal({
 }) {
   const insets = useSafeAreaInsets();
   const [index, setIndex] = useState(initialIndex);
+  const [prevVisible, setPrevVisible] = useState(visible);
 
-  useEffect(() => {
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
       const clamped = Math.max(0, Math.min(Math.max(0, items.length - 1), initialIndex));
       setIndex(clamped);
     }
-  }, [initialIndex, items.length, visible]);
+  }
 
   const current = items[index] ?? null;
 

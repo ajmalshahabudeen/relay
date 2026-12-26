@@ -114,19 +114,16 @@ export default function InviteScreen() {
 
   // Refresh contacts once if the invited person isn't in our local list yet.
   const refreshedRef = useRef(false);
+  const needsUserLookup =
+    (inviteKind === 'user' || inviteKind === 'userId') && !targetUser && !isSelfInvite;
+
   useEffect(() => {
-    if (inviteKind !== 'user' && inviteKind !== 'userId') {
-      setChecking(false);
-      return;
-    }
-    if (targetUser || isSelfInvite || refreshedRef.current) {
-      setChecking(false);
-      return;
-    }
+    if (!needsUserLookup || refreshedRef.current) return;
     refreshedRef.current = true;
-    setChecking(true);
     void refreshUsers().finally(() => setChecking(false));
-  }, [inviteKind, isSelfInvite, refreshUsers, targetUser]);
+  }, [needsUserLookup, refreshUsers]);
+
+  const effectiveChecking = needsUserLookup && checking;
 
   const handleClose = () => {
     if (router.canGoBack()) {
@@ -317,7 +314,7 @@ export default function InviteScreen() {
                 </Pressable>
               </>
             ) : inviteKind === 'user' || inviteKind === 'userId' ? (
-              checking ? (
+              effectiveChecking ? (
                 <View style={styles.loadingBox}>
                   <ActivityIndicator size="large" color={Brand.lime} />
                   <Text style={[styles.cardSub, { color: palette.textSecondary }]}>

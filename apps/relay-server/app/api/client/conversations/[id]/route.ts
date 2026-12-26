@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { prisma } from "@workspace/db";
 import { z } from "zod";
 import { getClientSession } from "@/lib/client-session";
@@ -7,6 +8,14 @@ import {
   publishToUsers,
 } from "@/lib/client-realtime";
 import { corsJson, corsPreflight } from "@/lib/cors";
+
+const permissionsSchema = z
+  .object({
+    onlyAdminsEditInfo: z.boolean().optional(),
+    onlyAdminsSend: z.boolean().optional(),
+    onlyAdminsInvite: z.boolean().optional(),
+  })
+  .strict();
 
 const patchConversationSchema = z.object({
   title: z.string().trim().min(1).max(120).optional(),
@@ -88,27 +97,64 @@ export async function PATCH(
       }
     }
 
-    await prisma.conversation.update({
-      where: { id },
-      data: {
-        ...(input.title !== undefined ? { title: input.title } : {}),
-        ...(input.description !== undefined ? { description: input.description } : {}),
-        ...(input.disappearingSeconds !== undefined
-          ? {
-              disappearingSeconds:
-                input.disappearingSeconds && input.disappearingSeconds > 0
-                  ? input.disappearingSeconds
-                  : null,
-            }
-          : {}),
-        ...(input.permissionsJson !== undefined
-          ? { permissionsJson: input.permissionsJson }
-          : {}),
-      },
+    let validatedPermissionsJson: string | undefined;
+    if (input.permissionsJson !== undefined) {
+      let rawPerms: unknown;
+      try {
+        rawPerms = JSON.parse(input.permissionsJson);
+      } catch {
+        return corsJson(request, { error: "permissionsJson must be valid JSON." }, 400);
+      }
+      const parsedPerms = permissionsSchema.safeParse(rawPerms);
+      if (!parsedPerms.success) {
+        return corsJson(request, { error: "Invalid group permissions object." }, 400);
+      }
+      validatedPermissionsJson = JSON.stringify(parsedPerms.data);
+    }
+
+    const eventId = `evt_${crypto.randomUUID().replaceAll("-", "")}`;
+    const updated = await prisma.$transaction(async (tx) => {
+      const conv = await tx.conversation.update({
+        where: { id },
+        data: {
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.disappearingSeconds !== undefined
+            ? {
+                disappearingSeconds:
+                  input.disappearingSeconds && input.disappearingSeconds > 0
+                    ? input.disappearingSeconds
+                    : null,
+              }
+            : {}),
+          ...(validatedPermissionsJson !== undefined
+            ? { permissionsJson: validatedPermissionsJson }
+            : {}),
+        },
+      });
+      const ev = await tx.messageEvent.create({
+        data: {
+          eventId,
+          schemaVersion: 1,
+          conversationId: id,
+          actorId: session.user.id,
+          type: "conversation.updated",
+          payloadJson: JSON.stringify({
+            conversationId: id,
+            title: conv.title,
+            description: conv.description,
+            disappearingSeconds: conv.disappearingSeconds,
+            permissionsJson: conv.permissionsJson,
+          }),
+        },
+      });
+      return { eventSeq: ev.seq.toString() };
     });
 
     const memberIds = await getConversationMemberIds(id);
     await publishToUsers(memberIds, "chat.conversation", {
+      eventId,
+      eventSeq: updated.eventSeq,
       op: "UPDATED",
       conversationId: id,
     });

@@ -8,7 +8,7 @@ import { BlurredOverlay } from '@/components/blurred-overlay';
 import { GlassSurface } from '@/components/glass-surface';
 import { Brand, Fonts, Radii } from '@/constants/theme';
 import { formatShortTime } from '@/lib/format';
-import { useRelay } from '@/providers/relay-provider';
+import { useRelay, useRelayDiagnostics } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
 import type { WsConnectionStatus } from '@/types/relay';
 
@@ -56,7 +56,8 @@ function SignalDiagnosticsCard({
   onClose: () => void;
   blurTarget?: RefObject<ComponentRef<typeof View> | null> | null;
 }) {
-  const { ws, serverUrl, pingWsNow, reconnectWs } = useRelay();
+  const { serverUrl, pingWsNow, reconnectWs } = useRelay();
+  const ws = useRelayDiagnostics();
   const { palette, isDark } = useRelayTheme();
   const [copied, setCopied] = useState(false);
 
@@ -277,7 +278,7 @@ export function SignalPill({
   /** Optional external handler so parent screens can open a full-screen BlurredOverlay. */
   onPress?: () => void;
 }) {
-  const { ws } = useRelay();
+  const ws = useRelayDiagnostics();
   const { palette, isDark } = useRelayTheme();
   const [open, setOpen] = useState(false);
 

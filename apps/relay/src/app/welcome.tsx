@@ -183,8 +183,8 @@ export default function WelcomeScreen() {
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [welcomeName, setWelcomeName] = useState('');
-  const [usernameStatus, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
-  const [emailStatus, setEmailStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
+  const [usernameStatusRaw, setUsernameStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
+  const [emailStatusRaw, setEmailStatus] = useState<'idle' | 'checking' | 'available' | 'taken' | 'error'>('idle');
 
   const inputRef = useRef<ComponentRef<typeof TextInput> | null>(null);
   const blurTargetRef = useRef<ComponentRef<typeof View> | null>(null);
@@ -195,9 +195,9 @@ export default function WelcomeScreen() {
       setDirection(dir);
       setFieldError(null);
       setStep(next);
-      watermarkX.value = withSpring(dir === 'forward' ? -12 : 8, { damping: 16 });
+      watermarkX.set(withSpring(dir === 'forward' ? -12 : 8, { damping: 16 }));
       setTimeout(() => {
-        watermarkX.value = withSpring(0, { damping: 18 });
+        watermarkX.set(withSpring(0, { damping: 18 }));
       }, 80);
       hapticSelection();
     },
@@ -377,18 +377,16 @@ export default function WelcomeScreen() {
     [serverUrl]
   );
 
+  const cleanUsernameForCheck = username.trim().replace(/^@/, '');
+  const usernameStatus = isValidUsername(cleanUsernameForCheck) ? usernameStatusRaw : 'idle';
+
   // Live debounced username availability check while typing
   useEffect(() => {
-    if (step !== 'register-username') return;
-    const clean = username.trim().replace(/^@/, '');
-    if (!isValidUsername(clean)) {
-      setUsernameStatus('idle');
-      return;
-    }
+    if (step !== 'register-username' || !isValidUsername(cleanUsernameForCheck)) return;
     let cancelled = false;
-    setUsernameStatus('checking');
     const timer = setTimeout(() => {
-      void checkAvailabilityNow('username', clean).then((status) => {
+      setUsernameStatus('checking');
+      void checkAvailabilityNow('username', cleanUsernameForCheck).then((status) => {
         if (cancelled) return;
         setUsernameStatus(status);
       });
@@ -397,20 +395,19 @@ export default function WelcomeScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [checkAvailabilityNow, step, username]);
+  }, [checkAvailabilityNow, cleanUsernameForCheck, step]);
+
+  const cleanEmailForCheck = email.trim();
+  const isEmailCheckable = Boolean(cleanEmailForCheck && EMAIL_RE.test(cleanEmailForCheck));
+  const emailStatus = isEmailCheckable ? emailStatusRaw : 'idle';
 
   // Live debounced optional email availability check while typing
   useEffect(() => {
-    if (step !== 'register-email') return;
-    const clean = email.trim();
-    if (!clean || !EMAIL_RE.test(clean)) {
-      setEmailStatus('idle');
-      return;
-    }
+    if (step !== 'register-email' || !isEmailCheckable) return;
     let cancelled = false;
-    setEmailStatus('checking');
     const timer = setTimeout(() => {
-      void checkAvailabilityNow('email', clean).then((status) => {
+      setEmailStatus('checking');
+      void checkAvailabilityNow('email', cleanEmailForCheck).then((status) => {
         if (cancelled) return;
         setEmailStatus(status);
       });
@@ -419,7 +416,7 @@ export default function WelcomeScreen() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [checkAvailabilityNow, email, step]);
+  }, [checkAvailabilityNow, cleanEmailForCheck, isEmailCheckable, step]);
 
   const handleContinueField = async () => {
     setFieldError(null);

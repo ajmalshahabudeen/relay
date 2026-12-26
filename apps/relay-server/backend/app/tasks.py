@@ -19,9 +19,15 @@ from app.recovery import (
     repair_redis_soft,
 )
 from app.push import dispatch_push_notification
+from app.storage.files_repository import (
+    cleanup_expired_call_signals,
+    expire_stuck_ringing_calls,
+    purge_expired_disappearing_messages,
+)
 from app.storage.orchestrator import (
     delete_cloud_file,
     dispatch_staged_file,
+    redispatch_stale_staged_files,
     sweep_expired_and_orphans,
 )
 
@@ -246,7 +252,39 @@ def upload_staged_file_task(file_id: str) -> None:
     logger.info("Dispatching staged encrypted file=%s via smart router", file_id)
     result = asyncio.run(dispatch_staged_file(file_id))
     if not result.get("ok"):
-        logger.warning("upload_staged_file_task failed for %s: %s", file_id, result.get("error"))
+        err = str(result.get("error") or "Upload dispatch failed.")
+        logger.warning(
+            "upload_staged_file_task failed for %s (retryable=%s): %s",
+            file_id,
+            result.get("retryable", True),
+            err,
+        )
+        if result.get("retryable", True):
+            raise RuntimeError(err)
+
+
+@dramatiq.actor(max_retries=2, min_backoff=5000, max_backoff=30000)
+def dispatch_stale_staged_uploads_task(older_than_seconds: int = 120) -> None:
+    result = asyncio.run(redispatch_stale_staged_files(older_than_seconds=older_than_seconds))
+    logger.info("Stale staged upload sweep result: %s", result)
+
+
+@dramatiq.actor(max_retries=1, min_backoff=5000, max_backoff=30000)
+def purge_expired_disappearing_messages_task() -> None:
+    purged = purge_expired_disappearing_messages()
+    logger.info("Purged %s expired disappearing messages", purged)
+
+
+@dramatiq.actor(max_retries=1, min_backoff=5000, max_backoff=30000)
+def cleanup_expired_call_signals_task() -> None:
+    removed = cleanup_expired_call_signals()
+    logger.info("Cleaned up %s expired call signal queue entries", removed)
+
+
+@dramatiq.actor(max_retries=1, min_backoff=5000, max_backoff=30000)
+def cleanup_expired_calls_task() -> None:
+    expired = expire_stuck_ringing_calls()
+    logger.info("Expired %s stuck ringing calls to missed", len(expired))
 
 
 @dramatiq.actor(max_retries=5, min_backoff=3000, max_backoff=60000)

@@ -16,7 +16,15 @@
         },
         "NSMicrophoneUsageDescription": "Relay uses the microphone for voice notes and private calls.",
         "NSCameraUsageDescription": "Relay uses the camera for photos, videos, and private video calls.",
-        "NSPhotoLibraryUsageDescription": "Relay accesses your photo library when you choose media to share."
+        "NSPhotoLibraryUsageDescription": "Relay accesses your photo library when you choose media to share.",
+        "NSPhotoLibraryAddUsageDescription": "Relay saves photos and videos to your library when you choose to export them.",
+        "NSBluetoothAlwaysUsageDescription": "Relay uses Bluetooth audio devices during voice and video calls.",
+        "UIBackgroundModes": [
+          "voip",
+          "audio",
+          "fetch",
+          "remote-notification"
+        ]
       }
     },
     "android": {
@@ -26,8 +34,18 @@
         "android.permission.POST_NOTIFICATIONS",
         "android.permission.RECORD_AUDIO",
         "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.CAMERA",
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.MANAGE_OWN_CALLS",
+        "android.permission.USE_FULL_SCREEN_INTENT",
         "android.permission.FOREGROUND_SERVICE",
-        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK",
+        "android.permission.FOREGROUND_SERVICE_PHONE_CALL",
+        "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+        "android.permission.FOREGROUND_SERVICE_CAMERA",
+        "android.permission.WAKE_LOCK",
+        "android.permission.VIBRATE",
+        "android.permission.RECEIVE_BOOT_COMPLETED"
       ],
       "adaptiveIcon": {
         "backgroundColor": "#A5FB2A",
@@ -53,6 +71,27 @@
       "expo-secure-store",
       "expo-sqlite",
       "expo-audio",
+      "expo-background-task",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Relay accesses your photo library when you choose media to share.",
+          "savePhotosPermission": "Relay saves photos and videos to your library when you choose to export them.",
+          "granularPermissions": []
+        }
+      ],
+      [
+        "expo-callkit-telecom",
+        {
+          "supportsVideo": true,
+          "incomingCallTimeout": 45,
+          "outgoingCallTimeout": 60,
+          "fulfillAnswerCallTimeout": 30,
+          "includesCallsInRecents": true,
+          "microphonePermission": "Relay uses the microphone for voice notes and private calls.",
+          "cameraPermission": "Relay uses the camera for photos, videos, and private video calls."
+        }
+      ],
       [
         "expo-local-authentication",
         {

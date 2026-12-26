@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import {
   Camera,
   ChevronDown,
@@ -9,11 +9,12 @@ import {
   Phone,
   PhoneOff,
   RefreshCw,
+  Shield,
   Video,
   VideoOff,
   Volume2,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -24,24 +25,126 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { CallVideoView } from '@/calls/call-media-view';
 import { RelayAvatar } from '@/components/avatar';
 import { GlassSurface } from '@/components/glass-surface';
 import { Brand, Radii } from '@/constants/theme';
 import { formatDuration } from '@/lib/format';
+import { setRelayOnlyCalls } from '@/lib/secure-storage';
+import { useCall } from '@/providers/call-provider';
 import { useRelay } from '@/providers/relay-provider';
 
+const TERMINAL_CALL_STATES = new Set(['ended', 'declined', 'busy', 'missed', 'failed']);
+
 export default function CallScreen() {
-  const { activeCall, users, prefs, sendCallSignal, clearActiveCall, logCall } = useRelay();
+  const params = useLocalSearchParams<{ id?: string }>();
+  const routeCallId = typeof params.id === 'string' && params.id.trim() ? params.id.trim() : null;
+
+  const {
+    capabilities,
+    call,
+    localStream,
+    remoteStream,
+    unavailableMessage,
+    acceptCall,
+    declineCall,
+    hangupCall,
+    toggleMute,
+    toggleSpeaker,
+    toggleCamera,
+    flipCamera,
+    setRelayOnly,
+    reconcileCallById,
+  } = useCall();
+  const { users, conversations, calls, serverUrl, prefs, activeCall } = useRelay();
   const insets = useSafeAreaInsets();
 
-  const [muted, setMuted] = useState(false);
-  const [speaker, setSpeaker] = useState(false);
-  const [cameraOff, setCameraOff] = useState(false);
-  const [seconds, setSeconds] = useState(0);
+  const [reconcilingState, setReconcilingState] = useState<{
+    callId: string;
+    expired: boolean;
+    status: string;
+  } | null>(null);
+  const [nowMs, setNowMs] = useState<number>(0);
+  const [busyAction, setBusyAction] = useState(false);
 
+  const actionGuardRef = useRef(false);
+  const exitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pulse = useSharedValue(0);
 
-  const isRinging = activeCall?.state === 'ringing' || activeCall?.state === 'connecting';
+  // Reconcile server state for deep-linked /call/[id] routes before showing ringing UI.
+  useEffect(() => {
+    if (!routeCallId || call.callId === routeCallId) return;
+    let cancelled = false;
+    void reconcileCallById(routeCallId).then((res) => {
+      if (cancelled) return;
+      if (!res) {
+        setReconcilingState({ callId: routeCallId, expired: true, status: 'ended' });
+        return;
+      }
+      setReconcilingState({
+        callId: routeCallId,
+        expired: Boolean(res.expired) || TERMINAL_CALL_STATES.has(res.status),
+        status: res.status,
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [call.callId, reconcileCallById, routeCallId]);
+
+  const effectiveCall = call.callId ? call : null;
+  const routeReconcile =
+    routeCallId && reconcilingState?.callId === routeCallId ? reconcilingState : null;
+
+  const fallbackCallRecord = useMemo(
+    () => (routeCallId ? calls.find((c) => c.id === routeCallId) ?? null : null),
+    [calls, routeCallId]
+  );
+
+  const fallbackActive =
+    activeCall && (!routeCallId || activeCall.callId === routeCallId) ? activeCall : null;
+
+  const peerUserId =
+    effectiveCall?.peerUserId ??
+    fallbackActive?.peerUserId ??
+    (fallbackCallRecord
+      ? fallbackCallRecord.direction === 'incoming'
+        ? fallbackCallRecord.callerId
+        : fallbackCallRecord.calleeId
+      : null);
+
+  const peerRecord = useMemo(() => {
+    if (!peerUserId) return null;
+    const direct = users.find((u) => u.id === peerUserId);
+    if (direct) return direct;
+    for (const conv of conversations) {
+      const member = conv.members.find((m) => m.userId === peerUserId);
+      if (member) return member.user;
+    }
+    return fallbackCallRecord?.peer ?? null;
+  }, [conversations, fallbackCallRecord, peerUserId, users]);
+
+  const peerName =
+    effectiveCall?.peerName ??
+    fallbackActive?.peerName ??
+    peerRecord?.name ??
+    'Relay Caller';
+  const peerImage =
+    effectiveCall?.peerImage ?? fallbackActive?.peerImage ?? peerRecord?.image ?? null;
+  const effectiveKind =
+    effectiveCall?.kind ?? fallbackActive?.kind ?? fallbackCallRecord?.kind ?? 'voice';
+  const effectiveState = effectiveCall?.state ?? routeReconcile?.status ?? 'ended';
+  const effectiveDirection =
+    effectiveCall?.direction ??
+    fallbackActive?.direction ??
+    fallbackCallRecord?.direction ??
+    'outgoing';
+
+  const isRinging =
+    effectiveState === 'created' ||
+    effectiveState === 'ringing' ||
+    effectiveState === 'connecting' ||
+    effectiveState === 'reconnecting';
 
   useEffect(() => {
     if (isRinging && !prefs.reducedMotion) {
@@ -65,81 +168,133 @@ export default function CallScreen() {
     transform: [{ scale: 1 + pulse.value * 0.22 }],
   }));
 
+  // Sample wall clock inside interval; elapsed duration stays anchored to answeredAt.
   useEffect(() => {
-    if (!activeCall || activeCall.state !== 'connected') {
-      setSeconds(0);
-      return;
-    }
-    const t = setInterval(() => setSeconds((s) => s + 1), 1000);
-    return () => clearInterval(t);
-  }, [activeCall]);
+    if (effectiveState !== 'active' && effectiveState !== 'reconnecting') return;
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [effectiveState]);
 
+  // Auto-dismiss shortly after call reaches a terminal state.
   useEffect(() => {
-    if (
-      activeCall &&
-      (activeCall.state === 'declined' || activeCall.state === 'ended' || activeCall.state === 'busy')
-    ) {
-      const timer = setTimeout(() => {
-        clearActiveCall();
-        if (router.canGoBack()) router.back();
-      }, 900);
-      return () => clearTimeout(timer);
-    }
-  }, [activeCall, clearActiveCall]);
+    if (!effectiveCall || !TERMINAL_CALL_STATES.has(effectiveCall.state)) return;
+    exitTimerRef.current = setTimeout(() => {
+      exitTimerRef.current = null;
+      if (router.canGoBack()) router.back();
+      else router.replace('/(tabs)/chats');
+    }, 900);
+    return () => {
+      if (exitTimerRef.current) {
+        clearTimeout(exitTimerRef.current);
+        exitTimerRef.current = null;
+      }
+    };
+  }, [effectiveCall]);
 
-  const peerRecord = useMemo(
-    () => (activeCall ? users.find((u) => u.id === activeCall.peerUserId) ?? null : null),
-    [activeCall, users]
-  );
-
-  const peerImage = activeCall?.peerImage || peerRecord?.image || null;
+  const displaySeconds = useMemo(() => {
+    if (!effectiveCall?.answeredAt) return effectiveCall?.durationSec ?? 0;
+    const endMs = effectiveCall.endedAt ?? Math.max(effectiveCall.answeredAt, nowMs);
+    return Math.max(
+      effectiveCall.durationSec,
+      Math.floor((endMs - effectiveCall.answeredAt) / 1000)
+    );
+  }, [effectiveCall, nowMs]);
 
   const statusText = useMemo(() => {
-    if (!activeCall) return 'Call ended';
-    switch (activeCall.state) {
-      case 'connected':
-        return formatDuration(seconds);
+    if (routeCallId && !effectiveCall && !routeReconcile) {
+      return 'Checking call…';
+    }
+    switch (effectiveState) {
+      case 'active':
+        return formatDuration(displaySeconds);
+      case 'reconnecting':
+        return 'Reconnecting…';
       case 'connecting':
         return 'Connecting…';
+      case 'created':
+        return 'Calling…';
       case 'ringing':
-        return activeCall.direction === 'incoming'
-          ? `Incoming ${activeCall.kind} call`
+        return effectiveDirection === 'incoming'
+          ? `Incoming ${effectiveKind} call`
           : 'Ringing…';
       case 'declined':
         return 'Call declined';
       case 'busy':
         return 'Line busy';
+      case 'missed':
+        return 'Missed call';
+      case 'failed':
+        return effectiveCall?.error || 'Call failed';
       case 'ended':
-        return 'Call ended';
+        return effectiveCall?.endReason === 'answered_elsewhere'
+          ? 'Answered on another device'
+          : 'Call ended';
       default:
         return 'Connecting…';
     }
-  }, [activeCall, seconds]);
+  }, [
+    displaySeconds,
+    effectiveCall,
+    effectiveDirection,
+    effectiveKind,
+    effectiveState,
+    routeCallId,
+    routeReconcile,
+  ]);
 
-  const handleHangup = async () => {
-    if (activeCall) {
-      sendCallSignal(activeCall.peerUserId, activeCall.callId, 'hangup');
-      await logCall({
-        id: activeCall.callId,
-        conversationId: activeCall.conversationId,
-        calleeId: activeCall.peerUserId,
-        kind: activeCall.kind,
-        status: activeCall.state === 'connected' ? 'answered' : 'missed',
-        durationSec: seconds,
-      });
+  const runGuarded = useCallback(async (fn: () => Promise<void>) => {
+    if (actionGuardRef.current) return;
+    actionGuardRef.current = true;
+    setBusyAction(true);
+    try {
+      await fn();
+    } finally {
+      actionGuardRef.current = false;
+      setBusyAction(false);
     }
-    clearActiveCall();
-    if (router.canGoBack()) router.back();
-  };
+  }, []);
 
-  if (!activeCall) {
+  const handleHangup = useCallback(() => {
+    void runGuarded(async () => {
+      await hangupCall();
+      if (router.canGoBack()) router.back();
+      else router.replace('/(tabs)/chats');
+    });
+  }, [hangupCall, runGuarded]);
+
+  const handleDecline = useCallback(() => {
+    void runGuarded(async () => {
+      await declineCall(effectiveCall?.callId ?? routeCallId ?? undefined);
+      if (router.canGoBack()) router.back();
+      else router.replace('/(tabs)/chats');
+    });
+  }, [declineCall, effectiveCall?.callId, routeCallId, runGuarded]);
+
+  const handleAccept = useCallback(() => {
+    void runGuarded(async () => {
+      await acceptCall(effectiveCall?.callId ?? routeCallId ?? undefined);
+    });
+  }, [acceptCall, effectiveCall?.callId, routeCallId, runGuarded]);
+
+  const handleToggleRelayOnly = useCallback(() => {
+    const next = !call.relayOnly;
+    setRelayOnly(next);
+    void setRelayOnlyCalls(next);
+  }, [call.relayOnly, setRelayOnly]);
+
+  const showEndedFallback =
+    !effectiveCall && (!routeCallId || Boolean(routeReconcile?.expired));
+
+  if (showEndedFallback) {
     return (
       <View style={[styles.root, styles.endedWrap]}>
         <LinearGradient
           colors={['#0A1105', '#050507', '#000000']}
           style={StyleSheet.absoluteFill}
         />
-        <Text style={styles.endedText}>Call ended</Text>
+        <Text style={styles.endedText}>{statusText}</Text>
         <Pressable
           onPress={() => {
             if (router.canGoBack()) router.back();
@@ -152,14 +307,26 @@ export default function CallScreen() {
     );
   }
 
-  const isIncomingRinging =
-    activeCall.direction === 'incoming' && activeCall.state === 'ringing';
+  const isIncomingRinging = effectiveDirection === 'incoming' && effectiveState === 'ringing';
+  const showRemoteVideo =
+    effectiveKind === 'video' && Boolean(remoteStream) && capabilities.webrtc;
+  const showLocalPip =
+    effectiveKind === 'video' &&
+    Boolean(localStream) &&
+    call.cameraEnabled &&
+    capabilities.webrtc;
+
+  const isErrorTone =
+    effectiveState === 'declined' ||
+    effectiveState === 'busy' ||
+    effectiveState === 'missed' ||
+    effectiveState === 'failed';
 
   return (
     <View style={styles.root}>
       <LinearGradient
         colors={
-          activeCall.state === 'connected'
+          effectiveState === 'active'
             ? ['#102107', '#060906', '#000000']
             : ['#0B0F08', '#050507', '#000000']
         }
@@ -167,6 +334,30 @@ export default function CallScreen() {
         end={{ x: 0.5, y: 1 }}
         style={StyleSheet.absoluteFill}
       />
+
+      {showRemoteVideo ? (
+        <CallVideoView
+          stream={remoteStream}
+          objectFit="cover"
+          style={StyleSheet.absoluteFill}
+        />
+      ) : null}
+
+      {showLocalPip ? (
+        <Pressable
+          accessibilityLabel="Flip camera preview"
+          onPress={flipCamera}
+          style={[styles.pipWrap, { top: Math.max(insets.top + 68, 78) }]}>
+          <CallVideoView
+            stream={localStream}
+            mirror={call.facingMode === 'user'}
+            muted
+            objectFit="cover"
+            zOrder={1}
+            style={styles.pipVideo}
+          />
+        </Pressable>
+      ) : null}
 
       {/* Top header */}
       <View style={[styles.topBar, { paddingTop: Math.max(insets.top + 14, 24) }]}>
@@ -180,42 +371,54 @@ export default function CallScreen() {
         </Pressable>
 
         <View style={styles.kindPill}>
-          {activeCall.kind === 'video' ? (
+          {effectiveKind === 'video' ? (
             <Video size={13} color={Brand.lime} />
           ) : (
             <Phone size={13} color={Brand.lime} />
           )}
           <Text style={styles.kindPillText}>
-            {activeCall.kind === 'video' ? 'Video call' : 'Voice call'}
+            {effectiveKind === 'video' ? 'Video call' : 'Voice call'}
           </Text>
         </View>
 
-        <View style={styles.lockSpacer}>
-          <Lock size={15} color="rgba(247,247,245,0.55)" />
-        </View>
+        <Pressable
+          accessibilityLabel={
+            call.relayOnly ? 'Disable relay-only IP privacy' : 'Enable relay-only IP privacy'
+          }
+          onPress={handleToggleRelayOnly}
+          style={[styles.minBtn, call.relayOnly ? styles.relayActiveBtn : null]}>
+          {call.relayOnly ? (
+            <Shield size={16} color={Brand.limeInk} />
+          ) : (
+            <Lock size={15} color="rgba(247,247,245,0.72)" />
+          )}
+        </Pressable>
       </View>
 
-      {/* Center caller identity */}
+      {/* Center caller identity (hidden behind remote video once streaming) */}
       <View style={styles.heroArea}>
-        <View style={styles.avatarStage}>
-          <Animated.View style={[styles.ringOuter, outerRingStyle]} />
-          <Animated.View style={[styles.ringMid, midRingStyle]} />
-          <View style={styles.avatarBorder}>
-            <RelayAvatar
-              name={activeCall.peerName}
-              image={peerImage}
-              seed={activeCall.peerUserId}
-              size={124}
-              online={activeCall.state === 'connected'}
-            />
+        {!showRemoteVideo ? (
+          <View style={styles.avatarStage}>
+            <Animated.View style={[styles.ringOuter, outerRingStyle]} />
+            <Animated.View style={[styles.ringMid, midRingStyle]} />
+            <View style={styles.avatarBorder}>
+              <RelayAvatar
+                name={peerName}
+                image={peerImage}
+                seed={peerUserId ?? routeCallId ?? 'caller'}
+                size={124}
+                serverUrl={serverUrl ?? undefined}
+                online={effectiveState === 'active'}
+              />
+            </View>
           </View>
-        </View>
+        ) : (
+          <View style={styles.videoSpacer} />
+        )}
 
         <View style={styles.identityBlock}>
-          <Text
-            numberOfLines={2}
-            style={styles.callerName}>
-            {activeCall.peerName}
+          <Text numberOfLines={2} style={styles.callerName}>
+            {peerName}
           </Text>
           {peerRecord?.username ? (
             <Text numberOfLines={1} style={styles.callerHandle}>
@@ -223,22 +426,24 @@ export default function CallScreen() {
             </Text>
           ) : null}
           <Text
-            numberOfLines={1}
-            style={[
-              styles.callStatus,
-              activeCall.state === 'declined' || activeCall.state === 'busy'
-                ? { color: '#FB7185' }
-                : null,
-            ]}>
+            numberOfLines={2}
+            style={[styles.callStatus, isErrorTone ? { color: '#FB7185' } : null]}>
             {statusText}
           </Text>
         </View>
 
-        <View style={styles.noticePill}>
-          <Text style={styles.noticeText}>
-            Signal connected through your private server. Live audio and video streams will be enabled in the full build.
-          </Text>
-        </View>
+        {call.relayOnly ? (
+          <View style={styles.relayBadge}>
+            <Shield size={12} color={Brand.lime} />
+            <Text style={styles.relayBadgeText}>TURN relay-only active (IP hidden)</Text>
+          </View>
+        ) : null}
+
+        {!capabilities.webrtc && unavailableMessage ? (
+          <View style={styles.noticePill}>
+            <Text style={styles.noticeText}>{unavailableMessage}</Text>
+          </View>
+        ) : null}
       </View>
 
       {/* Bottom controls dock */}
@@ -246,20 +451,14 @@ export default function CallScreen() {
         <GlassSurface
           variant="deep"
           borderRadius={34}
-          contentStyle={[
-            styles.dock,
-            isIncomingRinging ? styles.dockIncoming : null,
-          ]}>
+          contentStyle={[styles.dock, isIncomingRinging ? styles.dockIncoming : null]}>
           {isIncomingRinging ? (
             <>
               <View style={styles.actionCol}>
                 <Pressable
                   accessibilityLabel="Decline call"
-                  onPress={() => {
-                    sendCallSignal(activeCall.peerUserId, activeCall.callId, 'decline');
-                    clearActiveCall();
-                    if (router.canGoBack()) router.back();
-                  }}
+                  disabled={busyAction}
+                  onPress={handleDecline}
                   style={[styles.bigActionBtn, { backgroundColor: '#E11D48' }]}>
                   <PhoneOff size={26} color="#FFFFFF" />
                 </Pressable>
@@ -269,9 +468,10 @@ export default function CallScreen() {
               <View style={styles.actionCol}>
                 <Pressable
                   accessibilityLabel="Accept call"
-                  onPress={() => sendCallSignal(activeCall.peerUserId, activeCall.callId, 'accept')}
+                  disabled={busyAction}
+                  onPress={handleAccept}
                   style={[styles.bigActionBtn, { backgroundColor: Brand.lime }]}>
-                  {activeCall.kind === 'video' ? (
+                  {effectiveKind === 'video' ? (
                     <Video size={26} color={Brand.limeInk} />
                   ) : (
                     <Phone size={26} color={Brand.limeInk} />
@@ -284,46 +484,51 @@ export default function CallScreen() {
             <>
               <View style={styles.actionCol}>
                 <Pressable
-                  accessibilityLabel={muted ? 'Unmute microphone' : 'Mute microphone'}
-                  onPress={() => setMuted((v) => !v)}
-                  style={[styles.ctrlBtn, muted ? styles.ctrlBtnActive : null]}>
-                  {muted ? (
+                  accessibilityLabel={call.muted ? 'Unmute microphone' : 'Mute microphone'}
+                  onPress={toggleMute}
+                  style={[styles.ctrlBtn, call.muted ? styles.ctrlBtnActive : null]}>
+                  {call.muted ? (
                     <MicOff size={20} color="#0E0F13" />
                   ) : (
                     <Mic size={20} color="#FFFFFF" />
                   )}
                 </Pressable>
-                <Text style={styles.actionLabel}>{muted ? 'Muted' : 'Mute'}</Text>
+                <Text style={styles.actionLabel}>{call.muted ? 'Muted' : 'Mute'}</Text>
               </View>
 
               <View style={styles.actionCol}>
                 <Pressable
                   accessibilityLabel="Toggle speaker"
-                  onPress={() => setSpeaker((v) => !v)}
-                  style={[styles.ctrlBtn, speaker ? styles.ctrlBtnActive : null]}>
-                  <Volume2 size={20} color={speaker ? '#0E0F13' : '#FFFFFF'} />
+                  onPress={toggleSpeaker}
+                  style={[styles.ctrlBtn, call.speakerOn ? styles.ctrlBtnActive : null]}>
+                  <Volume2 size={20} color={call.speakerOn ? '#0E0F13' : '#FFFFFF'} />
                 </Pressable>
                 <Text style={styles.actionLabel}>Speaker</Text>
               </View>
 
-              {activeCall.kind === 'video' ? (
+              {effectiveKind === 'video' ? (
                 <>
                   <View style={styles.actionCol}>
                     <Pressable
                       accessibilityLabel="Toggle camera"
-                      onPress={() => setCameraOff((v) => !v)}
-                      style={[styles.ctrlBtn, cameraOff ? styles.ctrlBtnActive : null]}>
-                      {cameraOff ? (
-                        <VideoOff size={20} color="#0E0F13" />
-                      ) : (
+                      onPress={toggleCamera}
+                      style={[styles.ctrlBtn, !call.cameraEnabled ? styles.ctrlBtnActive : null]}>
+                      {call.cameraEnabled ? (
                         <Camera size={20} color="#FFFFFF" />
+                      ) : (
+                        <VideoOff size={20} color="#0E0F13" />
                       )}
                     </Pressable>
-                    <Text style={styles.actionLabel}>{cameraOff ? 'Cam off' : 'Camera'}</Text>
+                    <Text style={styles.actionLabel}>
+                      {call.cameraEnabled ? 'Camera' : 'Cam off'}
+                    </Text>
                   </View>
 
                   <View style={styles.actionCol}>
-                    <Pressable accessibilityLabel="Switch camera" style={styles.ctrlBtn}>
+                    <Pressable
+                      accessibilityLabel="Switch camera"
+                      onPress={flipCamera}
+                      style={styles.ctrlBtn}>
                       <RefreshCw size={18} color="#FFFFFF" />
                     </Pressable>
                     <Text style={styles.actionLabel}>Flip</Text>
@@ -334,7 +539,8 @@ export default function CallScreen() {
               <View style={styles.actionCol}>
                 <Pressable
                   accessibilityLabel="End call"
-                  onPress={() => void handleHangup()}
+                  disabled={busyAction}
+                  onPress={handleHangup}
                   style={[styles.endBtn, { backgroundColor: '#E11D48' }]}>
                   <PhoneOff size={22} color="#FFFFFF" />
                 </Pressable>
@@ -381,23 +587,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 18,
+    zIndex: 10,
   },
   minBtn: {
     width: 40,
     height: 40,
     borderRadius: 999,
-    backgroundColor: 'rgba(255,255,255,0.10)',
+    backgroundColor: 'rgba(255,255,255,0.12)',
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  relayActiveBtn: {
+    backgroundColor: Brand.lime,
   },
   kindPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     borderRadius: Radii.pill,
-    backgroundColor: 'rgba(165, 251, 42, 0.12)',
+    backgroundColor: 'rgba(165, 251, 42, 0.14)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(165, 251, 42, 0.28)',
+    borderColor: 'rgba(165, 251, 42, 0.30)',
     paddingHorizontal: 14,
     paddingVertical: 7,
   },
@@ -406,18 +616,32 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
   },
-  lockSpacer: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
+  pipWrap: {
+    position: 'absolute',
+    right: 16,
+    width: 104,
+    height: 148,
+    borderRadius: 18,
+    overflow: 'hidden',
+    borderWidth: 1.5,
+    borderColor: 'rgba(165, 251, 42, 0.55)',
+    backgroundColor: '#0A0B0D',
+    zIndex: 15,
+  },
+  pipVideo: {
+    width: '100%',
+    height: '100%',
   },
   heroArea: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 24,
-    gap: 22,
+    gap: 20,
+    zIndex: 5,
+  },
+  videoSpacer: {
+    flex: 1,
   },
   avatarStage: {
     width: 210,
@@ -460,7 +684,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   callerHandle: {
-    color: 'rgba(247,247,245,0.58)',
+    color: 'rgba(247,247,245,0.62)',
     fontSize: 14,
     lineHeight: 19,
     fontWeight: '600',
@@ -475,23 +699,40 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontVariant: ['tabular-nums'],
   },
+  relayBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: Radii.pill,
+    backgroundColor: 'rgba(165, 251, 42, 0.14)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(165, 251, 42, 0.32)',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+  },
+  relayBadgeText: {
+    color: Brand.lime,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
   noticePill: {
     maxWidth: 320,
     borderRadius: 18,
-    backgroundColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: 'rgba(255,255,255,0.08)',
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255,255,255,0.10)',
+    borderColor: 'rgba(255,255,255,0.12)',
     paddingHorizontal: 16,
     paddingVertical: 11,
   },
   noticeText: {
-    color: 'rgba(247,247,245,0.68)',
+    color: 'rgba(247,247,245,0.74)',
     fontSize: 12,
     lineHeight: 18,
     textAlign: 'center',
   },
   dockWrap: {
     paddingHorizontal: 18,
+    zIndex: 10,
   },
   dock: {
     flexDirection: 'row',
@@ -535,7 +776,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   actionLabel: {
-    color: 'rgba(247,247,245,0.78)',
+    color: 'rgba(247,247,245,0.80)',
     fontSize: 11,
     lineHeight: 14,
     fontWeight: '600',

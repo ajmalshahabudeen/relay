@@ -49,6 +49,10 @@ model User {
   callsInitiated      CallRecord[]         @relation("CallsInitiated")
   callsReceived       CallRecord[]         @relation("CallsReceived")
   pushDevices         PushDevice[]
+  devices             Device[]
+  pollVotes           PollVote[]
+  statusViews         StatusView[]
+  reportsFiled        UserReport[]         @relation("ReportsFiled")
 
   @@unique([email])
   @@unique([username])
@@ -215,12 +219,18 @@ model StorageProvider {
 }
 
 model RelayFile {
-  id                      String    @id
+  id                      String               @id
   senderId                String?
   recipientId             String
+  conversationId          String?
+  messageId               String?
+  uploadId                String?              @unique
+  chunkSizeBytes          Int?
+  totalChunks             Int?
+  receivedChunks          Int?
   sizeBytes               BigInt
   ciphertextSha256        String
-  status                  String    @default("staged")
+  status                  String               @default("staged")
   spoolPath               String?
   spoolDeletedAt          DateTime?
   storageProviderId       String?
@@ -231,22 +241,56 @@ model RelayFile {
   routingScore            Float?
   uploadDurationMs        Int?
   uploadThroughputBps     BigInt?
-  attempts                Int       @default(0)
+  attempts                Int                  @default(0)
   lastError               String?
-  receiptStatus           String    @default("pending")
+  receiptStatus           String               @default("pending")
   receivedAt              DateTime?
-  lastRecipientActivityAt DateTime  @default(now())
+  lastRecipientActivityAt DateTime             @default(now())
   expiresAt               DateTime
   deleteReason            String?
   deletedAt               DateTime?
-  createdAt               DateTime  @default(now())
-  updatedAt               DateTime  @updatedAt
+  createdAt               DateTime             @default(now())
+  updatedAt               DateTime             @updatedAt
+  chunks                  RelayFileChunk[]
+  recipients              RelayFileRecipient[]
 
   @@index([status])
   @@index([recipientId, status])
+  @@index([conversationId])
+  @@index([messageId])
   @@index([expiresAt])
   @@index([storageProviderId])
   @@map("relayFile")
+}
+
+model RelayFileChunk {
+  id         String    @id
+  fileId     String
+  file       RelayFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  chunkIndex Int
+  sizeBytes  BigInt
+  sha256     String
+  spoolPath  String
+  createdAt  DateTime  @default(now())
+
+  @@unique([fileId, chunkIndex])
+  @@index([fileId])
+  @@map("relayFileChunk")
+}
+
+model RelayFileRecipient {
+  id            String    @id
+  fileId        String
+  file          RelayFile @relation(fields: [fileId], references: [id], onDelete: Cascade)
+  recipientId   String
+  deviceId      String    @default("")
+  receiptStatus String    @default("pending")
+  ackedAt       DateTime?
+
+  @@unique([fileId, recipientId, deviceId])
+  @@index([fileId])
+  @@index([recipientId, receiptStatus])
+  @@map("relayFileRecipient")
 }
 
 model Conversation {
@@ -272,17 +316,18 @@ model Conversation {
 }
 
 model ConversationMember {
-  id             String       @id
-  conversationId String
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  userId         String
-  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  role           String       @default("member")
-  pinned         Boolean      @default(false)
-  archived       Boolean      @default(false)
-  mutedUntil     DateTime?
-  lastReadSeq    BigInt       @default(0)
-  joinedAt       DateTime     @default(now())
+  id                    String       @id
+  conversationId        String
+  conversation          Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  userId                String
+  user                  User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role                  String       @default("member")
+  pinned                Boolean      @default(false)
+  archived              Boolean      @default(false)
+  mutedUntil            DateTime?
+  lastReadSeq           BigInt       @default(0)
+  historyVisibleFromSeq BigInt       @default(0)
+  joinedAt              DateTime     @default(now())
 
   @@unique([conversationId, userId])
   @@index([userId])
@@ -297,6 +342,9 @@ model Message {
   conversation         Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   senderId             String
   sender               User              @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+  senderDeviceId       String?
+  clientMessageId      String?
+  version              Int               @default(1)
   kind                 String            @default("text")
   body                 String            @default("")
   replyToId            String?
@@ -311,7 +359,9 @@ model Message {
   createdAt            DateTime          @default(now())
   reactions            MessageReaction[]
   receipts             MessageReceipt[]
+  pollVotes            PollVote[]
 
+  @@unique([senderId, senderDeviceId, clientMessageId])
   @@index([conversationId, createdAt])
   @@index([conversationId, seq])
   @@index([senderId])
@@ -321,6 +371,8 @@ model Message {
 
 model MessageEvent {
   seq            BigInt       @id @default(autoincrement())
+  eventId        String?      @unique
+  schemaVersion  Int          @default(1)
   conversationId String
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
   messageId      String?
@@ -348,6 +400,21 @@ model MessageReaction {
   @@map("messageReaction")
 }
 
+model PollVote {
+  id        String   @id
+  messageId String
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  optionId  String
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([messageId, optionId, userId])
+  @@index([messageId])
+  @@index([userId])
+  @@map("pollVote")
+}
+
 model MessageReceipt {
   id          String    @id
   messageId   String
@@ -356,6 +423,7 @@ model MessageReceipt {
   user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   deliveredAt DateTime?
   readAt      DateTime?
+  playedAt    DateTime?
 
   @@unique([messageId, userId])
   @@index([messageId])
@@ -378,66 +446,165 @@ model UserBlock {
 }
 
 model StatusUpdate {
-  id        String   @id
+  id        String       @id
   authorId  String
-  author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
-  kind      String   @default("text")
-  text      String   @default("")
-  bgColor   String   @default("#0E0F13")
+  author    User         @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  kind      String       @default("text")
+  text      String       @default("")
+  bgColor   String       @default("#0E0F13")
   mediaRef  String?
-  audience  String   @default("contacts")
+  audience  String       @default("contacts")
   expiresAt DateTime
-  createdAt DateTime @default(now())
+  createdAt DateTime     @default(now())
+  views     StatusView[]
 
   @@index([authorId])
   @@index([expiresAt])
   @@map("statusUpdate")
 }
 
+model StatusView {
+  id       String       @id
+  statusId String
+  status   StatusUpdate @relation(fields: [statusId], references: [id], onDelete: Cascade)
+  viewerId String
+  viewer   User         @relation(fields: [viewerId], references: [id], onDelete: Cascade)
+  viewedAt DateTime     @default(now())
+
+  @@unique([statusId, viewerId])
+  @@index([statusId])
+  @@index([viewerId])
+  @@map("statusView")
+}
+
 model CallRecord {
-  id             String        @id
-  conversationId String?
-  conversation   Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
-  callerId       String
-  caller         User          @relation("CallsInitiated", fields: [callerId], references: [id], onDelete: Cascade)
-  calleeId       String
-  callee         User          @relation("CallsReceived", fields: [calleeId], references: [id], onDelete: Cascade)
-  kind           String        @default("voice")
-  status         String        @default("missed")
-  durationSec    Int           @default(0)
-  startedAt      DateTime      @default(now())
-  endedAt        DateTime?
+  id                 String            @id
+  conversationId     String?
+  conversation       Conversation?     @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  callerId           String
+  caller             User              @relation("CallsInitiated", fields: [callerId], references: [id], onDelete: Cascade)
+  calleeId           String
+  callee             User              @relation("CallsReceived", fields: [calleeId], references: [id], onDelete: Cascade)
+  kind               String            @default("voice")
+  status             String            @default("missed")
+  stateVersion       Int               @default(1)
+  acceptedByUserId   String?
+  acceptedByDeviceId String?
+  ringExpiresAt      DateTime?
+  answeredAt         DateTime?
+  endReason          String?
+  durationSec        Int               @default(0)
+  startedAt          DateTime          @default(now())
+  endedAt            DateTime?
+  signals            CallSignalQueue[]
 
   @@index([callerId, startedAt])
   @@index([calleeId, startedAt])
+  @@index([status, ringExpiresAt])
   @@map("callRecord")
 }
 
+model CallSignalQueue {
+  id          String     @id
+  callId      String
+  call        CallRecord @relation(fields: [callId], references: [id], onDelete: Cascade)
+  fromUserId  String
+  toUserId    String
+  kind        String
+  payloadJson String
+  expiresAt   DateTime
+  deliveredAt DateTime?
+  createdAt   DateTime   @default(now())
+
+  @@index([callId, toUserId, deliveredAt])
+  @@index([expiresAt])
+  @@map("callSignalQueue")
+}
+
 model PushDevice {
-  id            String    @id
-  userId        String
-  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  deviceKey     String
-  sessionId     String?
-  platform      String    @default("android")
-  transport     String    @default("relay_local")
-  token         String?
-  endpoint      String?
-  p256dh        String?
-  authKey       String?
-  deviceName    String?
-  appVersion    String?
-  hidePreview   Boolean   @default(false)
-  isActive      Boolean   @default(true)
-  lastSuccessAt DateTime?
-  lastError     String?
-  lastSeenAt    DateTime  @default(now())
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
+  id              String    @id
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceKey       String
+  sessionId       String?
+  platform        String    @default("android")
+  transport       String    @default("relay_local")
+  token           String?
+  voipToken       String?
+  endpoint        String?
+  p256dh          String?
+  authKey         String?
+  deviceName      String?
+  appVersion      String?
+  hidePreview     Boolean   @default(true)
+  quietHoursStart String?
+  quietHoursEnd   String?
+  timezone        String?
+  isActive        Boolean   @default(true)
+  lastSuccessAt   DateTime?
+  lastError       String?
+  lastSeenAt      DateTime  @default(now())
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   @@unique([userId, deviceKey])
   @@index([userId, isActive])
   @@index([sessionId])
   @@index([transport, isActive])
   @@map("pushDevice")
+}
+
+model Device {
+  id          String    @id
+  userId      String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  sessionId   String?
+  deviceKey   String
+  name        String
+  platform    String
+  lastSyncSeq BigInt    @default(0)
+  lastSeenAt  DateTime  @default(now())
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@unique([userId, deviceKey])
+  @@index([userId])
+  @@index([sessionId])
+  @@map("device")
+}
+
+model OutboxJob {
+  id             String    @id
+  kind           String
+  aggregateId    String
+  payloadJson    String
+  state          String    @default("queued")
+  attempts       Int       @default(0)
+  nextAttemptAt  DateTime  @default(now())
+  leaseExpiresAt DateTime?
+  lastError      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([state, nextAttemptAt])
+  @@index([aggregateId])
+  @@map("outboxJob")
+}
+
+model UserReport {
+  id             String   @id
+  reporterId     String
+  reporter       User     @relation("ReportsFiled", fields: [reporterId], references: [id], onDelete: Cascade)
+  targetUserId   String?
+  messageId      String?
+  conversationId String?
+  reason         String
+  details        String?
+  status         String   @default("open")
+  createdAt      DateTime @default(now())
+
+  @@index([reporterId])
+  @@index([targetUserId])
+  @@index([status, createdAt])
+  @@map("userReport")
 }

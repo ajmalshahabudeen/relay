@@ -8,9 +8,12 @@ from typing import Any
 
 from app.broker import publish_realtime_event
 from app.storage.files_repository import (
+    abort_chunked_upload,
     get_relay_file_row,
     list_active_spool_paths,
+    list_expired_chunked_uploads,
     list_expired_cloud_files,
+    list_stale_staged_files,
     record_storage_delete_success,
     record_storage_upload_failure,
     record_storage_upload_success,
@@ -26,9 +29,26 @@ from app.storage.router import (
     release_inflight,
     select_best_storages_for_file,
 )
-from app.storage.spool import delete_spool_file, sweep_orphan_spool_files
+from app.storage.spool import (
+    cleanup_upload_chunks,
+    delete_spool_file,
+    sweep_orphan_spool_files,
+)
 
 logger = logging.getLogger("relay.storage.orchestrator")
+
+
+def _safe_parse_json_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return parsed
+        except Exception:
+            return {}
+    return {}
 
 
 async def dispatch_staged_file(file_id: str) -> dict[str, Any]:
@@ -40,7 +60,7 @@ async def dispatch_staged_file(file_id: str) -> dict[str, Any]:
     """
     row = await asyncio.to_thread(get_relay_file_row, file_id)
     if not row:
-        return {"ok": False, "error": "File record not found."}
+        return {"ok": False, "retryable": False, "error": "File record not found."}
 
     if row["status"] == "stored":
         # Ensure spool file is cleared if previously left behind.
@@ -48,6 +68,9 @@ async def dispatch_staged_file(file_id: str) -> dict[str, Any]:
             delete_spool_file(row["spoolPath"])
             await asyncio.to_thread(update_relay_file, file_id, clear_spool=True)
         return {"ok": True, "alreadyStored": True, "fileId": file_id}
+
+    if row["status"] in ("deleted", "aborted"):
+        return {"ok": False, "retryable": False, "error": f"File is {row['status']}."}
 
     spool_path = row.get("spoolPath")
     if not spool_path or not os.path.exists(spool_path):
@@ -58,7 +81,12 @@ async def dispatch_staged_file(file_id: str) -> dict[str, Any]:
             last_error="Temporary spool file is missing.",
         )
         publish_realtime_event("files.changed", {"id": file_id, "status": "failed"})
-        return {"ok": False, "error": "Temporary spool file is missing."}
+        return {
+            "ok": False,
+            "retryable": False,
+            "fileId": file_id,
+            "error": "Temporary spool file is missing.",
+        }
 
     size_bytes = int(row["sizeBytes"])
     ciphertext_sha256 = str(row["ciphertextSha256"])
@@ -150,7 +178,12 @@ async def dispatch_staged_file(file_id: str) -> dict[str, Any]:
                 "storage.changed",
                 {"op": "TELEMETRY", "id": provider_id, "provider": provider_kind},
             )
-            return {"ok": True, "file": updated, "provider": provider_name, "score": chosen["score"]}
+            return {
+                "ok": True,
+                "file": updated,
+                "provider": provider_name,
+                "score": chosen["score"],
+            }
         except Exception as exc:
             last_error = str(exc)
             logger.warning(
@@ -175,7 +208,7 @@ async def dispatch_staged_file(file_id: str) -> dict[str, Any]:
         last_error=last_error,
     )
     publish_realtime_event("files.changed", {"id": file_id, "status": "failed"})
-    return {"ok": False, "fileId": file_id, "error": last_error}
+    return {"ok": False, "retryable": True, "fileId": file_id, "error": last_error}
 
 
 async def delete_cloud_file(file_id: str, reason: str) -> dict[str, Any]:
@@ -191,8 +224,7 @@ async def delete_cloud_file(file_id: str, reason: str) -> dict[str, Any]:
 
     provider_id = row.get("storageProviderId")
     remote_key = row.get("remoteKey")
-    raw_meta = row.get("remoteMeta")
-    remote_meta = json.loads(raw_meta) if isinstance(raw_meta, str) and raw_meta.strip() else {}
+    remote_meta = _safe_parse_json_dict(row.get("remoteMeta"))
     size_bytes = int(row["sizeBytes"])
 
     await asyncio.to_thread(update_relay_file, file_id, status="deleting")
@@ -247,12 +279,31 @@ async def delete_cloud_file(file_id: str, reason: str) -> dict[str, Any]:
     return {"ok": True, "file": updated}
 
 
+async def redispatch_stale_staged_files(older_than_seconds: int = 120, limit: int = 25) -> dict[str, Any]:
+    """Re-dispatch staged uploads stranded by an API/worker restart."""
+    stale = await asyncio.to_thread(list_stale_staged_files, older_than_seconds, limit)
+    succeeded = 0
+    failed = 0
+    for row in stale:
+        res = await dispatch_staged_file(row["id"])
+        if res.get("ok"):
+            succeeded += 1
+        else:
+            failed += 1
+    return {
+        "checked": len(stale),
+        "succeeded": succeeded,
+        "failed": failed,
+    }
+
+
 async def sweep_expired_and_orphans() -> dict[str, Any]:
     """
     Runs automatically via health-monitor (and on demand via API):
     1. Condition 1 auto-delete: remove any stored cloud file whose receiver has
        been inactive for 60 days (`expiresAt <= now`).
-    2. Sweep orphaned temporary files from the Docker spool directory.
+    2. Abort expired abandoned chunked uploads and remove their chunk directories.
+    3. Sweep orphaned temporary files (and expired failed spool blobs) from /spool.
     """
     expired = await asyncio.to_thread(list_expired_cloud_files, 100)
     deleted_count = 0
@@ -264,6 +315,15 @@ async def sweep_expired_and_orphans() -> dict[str, Any]:
         else:
             failed_count += 1
 
+    expired_uploads = await asyncio.to_thread(list_expired_chunked_uploads, 100)
+    aborted_uploads = 0
+    for row in expired_uploads:
+        upload_id = row.get("uploadId")
+        if upload_id:
+            await asyncio.to_thread(cleanup_upload_chunks, str(upload_id))
+        await asyncio.to_thread(abort_chunked_upload, row["id"])
+        aborted_uploads += 1
+
     active_paths = await asyncio.to_thread(list_active_spool_paths)
     orphan_result = await asyncio.to_thread(sweep_orphan_spool_files, active_paths)
 
@@ -271,5 +331,6 @@ async def sweep_expired_and_orphans() -> dict[str, Any]:
         "expiredChecked": len(expired),
         "expiredDeleted": deleted_count,
         "expiredFailed": failed_count,
+        "abortedChunkedUploads": aborted_uploads,
         "orphans": orphan_result,
     }

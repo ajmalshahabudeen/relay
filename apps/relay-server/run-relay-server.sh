@@ -235,6 +235,12 @@ ensure_env_file() {
     updated=1
   fi
 
+  turn_secret="$(get_env_value "TURN_SECRET" "")"
+  if [ -z "$turn_secret" ] || [[ "$turn_secret" == replace-with-* ]] || [[ "$turn_secret" == change-me-* ]]; then
+    replace_env_value "TURN_SECRET" "$(generate_hex_secret 32)"
+    updated=1
+  fi
+
   if [ "$updated" -eq 1 ]; then
     chmod 600 "$ENV_FILE" 2>/dev/null || true
     log_ok "Generated strong random secrets in ${ENV_FILE}"

@@ -58,7 +58,11 @@ export function applyCorsHeaders(
   );
   headers.set(
     "Access-Control-Allow-Headers",
-    "Content-Type, Authorization, X-Relay-Client, Expo-Origin, X-Requested-With"
+    "Content-Type, Authorization, X-Relay-Client, Expo-Origin, X-Requested-With, X-Relay-Media-Ticket, X-Media-Ticket, X-Relay-Chunk-Sha256, X-Relay-Ciphertext-Sha256, X-Expected-Sha256, Range"
+  );
+  headers.set(
+    "Access-Control-Expose-Headers",
+    "X-Relay-Ciphertext-Sha256, X-Relay-File-Id, X-Relay-Upload-Offset, Content-Length, Content-Disposition, Accept-Ranges, Content-Range"
   );
   headers.set("Cache-Control", "no-store, max-age=0");
   return headers;

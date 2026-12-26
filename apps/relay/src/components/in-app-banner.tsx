@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import { MessageCircle, X } from 'lucide-react-native';
+import { memo, useCallback } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -9,13 +10,25 @@ import { Brand, Radii } from '@/constants/theme';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
 
-export function InAppBannerOverlay() {
+export const InAppBannerOverlay = memo(function InAppBannerOverlay() {
   const { banners, dismissBanner } = useRelay();
   const { palette } = useRelayTheme();
   const insets = useSafeAreaInsets();
-
-  if (banners.length === 0) return null;
   const current = banners[0];
+
+  const handleOpen = useCallback(() => {
+    if (!current) return;
+    dismissBanner(current.id);
+    if (current.conversationId) {
+      router.push({ pathname: '/chat/[id]', params: { id: current.conversationId } });
+    }
+  }, [current, dismissBanner]);
+
+  const handleDismiss = useCallback(() => {
+    if (!current) return;
+    dismissBanner(current.id);
+  }, [current, dismissBanner]);
+
   if (!current) return null;
 
   return (
@@ -24,13 +37,7 @@ export function InAppBannerOverlay() {
       entering={FadeInUp.springify().damping(18)}
       exiting={FadeOutUp.duration(180)}
       style={[styles.wrap, { top: Math.max(insets.top + 8, 16) }]}>
-      <Pressable
-        onPress={() => {
-          dismissBanner(current.id);
-          if (current.conversationId) {
-            router.push({ pathname: '/chat/[id]', params: { id: current.conversationId } });
-          }
-        }}>
+      <Pressable onPress={handleOpen}>
         <GlassSurface variant="deep" borderRadius={Radii.xl} contentStyle={styles.inner}>
           <View style={[styles.iconBox, { backgroundColor: Brand.lime }]}>
             <MessageCircle size={18} color={Brand.limeInk} strokeWidth={2.4} />
@@ -43,14 +50,17 @@ export function InAppBannerOverlay() {
               {current.body}
             </Text>
           </View>
-          <Pressable onPress={() => dismissBanner(current.id)} hitSlop={10}>
+          <Pressable
+            accessibilityLabel="Dismiss notification"
+            onPress={handleDismiss}
+            hitSlop={10}>
             <X size={16} color={palette.textSecondary} />
           </Pressable>
         </GlassSurface>
       </Pressable>
     </Animated.View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   wrap: {

@@ -1,6 +1,6 @@
 import * as Haptics from 'expo-haptics';
 import { Reply } from 'lucide-react-native';
-import { useCallback, useMemo, useRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import Animated, {
@@ -47,7 +47,9 @@ export function SwipeReplyRow({
   const blockedForGesture = useSharedValue(false);
 
   const onReplyRef = useRef(onReply);
-  onReplyRef.current = onReply;
+  useEffect(() => {
+    onReplyRef.current = onReply;
+  }, [onReply]);
 
   const fireHaptic = useCallback(() => {
     hapticImpact(Haptics.ImpactFeedbackStyle.Light);
@@ -75,16 +77,16 @@ export function SwipeReplyRow({
           event.translationX <= 0 ||
           Math.abs(event.translationY) > Math.abs(event.translationX) * 0.65
         ) {
-          blockedForGesture.value = true;
+          blockedForGesture.set(true);
           return;
         }
-        blockedForGesture.value = false;
+        blockedForGesture.set(false);
       },
       onUpdate: (event: { translationX: number; translationY: number }) => {
         'worklet';
         if (blockedForGesture.value || event.translationX <= 0) {
-          translateX.value = 0;
-          thresholdCrossed.value = false;
+          translateX.set(0);
+          thresholdCrossed.set(false);
           return;
         }
         // Gracefully pull back if the drag drifts strongly vertical before threshold.
@@ -93,7 +95,7 @@ export function SwipeReplyRow({
           event.translationX < TRIGGER_DISTANCE &&
           Math.abs(event.translationY) > Math.abs(event.translationX) * 0.9
         ) {
-          translateX.value = withSpring(0, { damping: 24, stiffness: 280 });
+          translateX.set(withSpring(0, { damping: 24, stiffness: 280 }));
           return;
         }
 
@@ -101,13 +103,14 @@ export function SwipeReplyRow({
           event.translationX <= TRIGGER_DISTANCE
             ? event.translationX
             : TRIGGER_DISTANCE + (event.translationX - TRIGGER_DISTANCE) * 0.3;
-        translateX.value = Math.min(MAX_TRANSLATE, damped);
+        const clamped = Math.min(MAX_TRANSLATE, damped);
+        translateX.set(clamped);
 
-        if (translateX.value >= TRIGGER_DISTANCE && !thresholdCrossed.value) {
-          thresholdCrossed.value = true;
+        if (clamped >= TRIGGER_DISTANCE && !thresholdCrossed.value) {
+          thresholdCrossed.set(true);
           scheduleOnRN(fireHaptic);
-        } else if (translateX.value < TRIGGER_DISTANCE - 6 && thresholdCrossed.value) {
-          thresholdCrossed.value = false;
+        } else if (clamped < TRIGGER_DISTANCE - 6 && thresholdCrossed.value) {
+          thresholdCrossed.set(false);
         }
       },
       onDeactivate: (event: {
@@ -123,9 +126,9 @@ export function SwipeReplyRow({
           Math.abs(event.translationY) <= Math.abs(event.translationX) * 0.7;
         const shouldReply = (!blockedForGesture.value && thresholdCrossed.value) || isFlick;
 
-        thresholdCrossed.value = false;
-        blockedForGesture.value = false;
-        translateX.value = withSpring(0, { damping: 22, stiffness: 280, mass: 0.65 });
+        thresholdCrossed.set(false);
+        blockedForGesture.set(false);
+        translateX.set(withSpring(0, { damping: 22, stiffness: 280, mass: 0.65 }));
 
         if (shouldReply) {
           scheduleOnRN(triggerReply);
@@ -133,9 +136,9 @@ export function SwipeReplyRow({
       },
       onFinalize: () => {
         'worklet';
-        thresholdCrossed.value = false;
-        blockedForGesture.value = false;
-        translateX.value = withSpring(0, { damping: 22, stiffness: 280, mass: 0.65 });
+        thresholdCrossed.set(false);
+        blockedForGesture.set(false);
+        translateX.set(withSpring(0, { damping: 22, stiffness: 280, mass: 0.65 }));
       },
     }),
     [

@@ -113,7 +113,9 @@ def create_storage_provider(
                 RETURNING
                     id, name, provider, "isEnabled", "isDefault", status, "lastError",
                     "publicMeta", "usedBytes", "totalBytes", "objectCount",
-                    "lastLatencyMs", "lastCheckedAt", "createdById", "createdAt", "updatedAt"
+                    "lastLatencyMs", "avgThroughputBps", "successCount", "failureCount",
+                    "consecutiveFailures", "circuitOpenUntil", "isTelegramPremium",
+                    "lastCheckedAt", "createdById", "createdAt", "updatedAt"
                 """,
                 (
                     row_id,

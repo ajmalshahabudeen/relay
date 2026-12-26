@@ -87,6 +87,14 @@ export default function ShareScreen() {
   const [sending, setSending] = useState(false);
   const [sendProgress, setSendProgress] = useState<string | null>(null);
   const [sendError, setSendError] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const payloadSignature = useMemo(
     () =>
@@ -244,18 +252,37 @@ export default function ShareScreen() {
       }[] = [];
 
       if (mediaPayloads.length > 0) {
-        setSendProgress(`Saving ${mediaPayloads.length} item${mediaPayloads.length > 1 ? 's' : ''}…`);
+        if (mountedRef.current) {
+          setSendProgress(
+            `Saving ${mediaPayloads.length} item${mediaPayloads.length > 1 ? 's' : ''}…`
+          );
+        }
         for (const payload of mediaPayloads) {
           const kind = payloadToMessageKind(payload);
-          const saved = await persistSharedFile(payload);
+          let saved;
+          try {
+            saved = await persistSharedFile(payload);
+          } catch (err) {
+            hapticError();
+            if (mountedRef.current) {
+              const reason =
+                err instanceof Error ? err.message : 'Unable to save shared file to Relay storage.';
+              setSendError(`Could not save "${payload.originalName || 'shared file'}": ${reason}`);
+            }
+            return;
+          }
           persistedAttachments.push({
             kind,
             meta: {
               uri: saved.uri,
+              localUri: saved.uri,
               fileName: saved.fileName,
               mimeType: saved.mimeType,
               sizeBytes: saved.sizeBytes,
+              sha256: saved.sha256,
               downloadState: 'local',
+              uploadState: 'local',
+              encryptionMode: 'transport_only',
             },
           });
         }
@@ -272,7 +299,9 @@ export default function ShareScreen() {
       for (let tIdx = 0; tIdx < targets.length; tIdx += 1) {
         const target = targets[tIdx];
         if (!target) continue;
-        setSendProgress(`Sending to ${target.label} (${tIdx + 1}/${targets.length})…`);
+        if (mountedRef.current) {
+          setSendProgress(`Sending to ${target.label} (${tIdx + 1}/${targets.length})…`);
+        }
 
         let conversationId: string | null = null;
         if (target.kind === 'conversation') {
@@ -342,6 +371,7 @@ export default function ShareScreen() {
           });
         }
 
+        if (!mountedRef.current) return;
         if (sentCount === 1 && lastConversationId && failures.length === 0) {
           router.replace({ pathname: '/chat/[id]', params: { id: lastConversationId } });
         } else {
@@ -349,11 +379,15 @@ export default function ShareScreen() {
         }
       } else {
         hapticError();
-        setSendError('Could not send right now. Check your connection and try again.');
+        if (mountedRef.current) {
+          setSendError('Could not send right now. Check your connection and try again.');
+        }
       }
     } finally {
-      setSending(false);
-      setSendProgress(null);
+      if (mountedRef.current) {
+        setSending(false);
+        setSendProgress(null);
+      }
     }
   };
 

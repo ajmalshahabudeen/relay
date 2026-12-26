@@ -2,7 +2,7 @@ import { Tabs } from 'expo-router';
 import { CircleDashed, MessageCircle, Phone, Settings } from 'lucide-react-native';
 import type { ComponentProps } from 'react';
 import { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -91,10 +91,10 @@ function AnimatedTabButton({
       accessibilityRole="tab"
       accessibilityState={{ selected: focused }}
       onPressIn={() => {
-        scale.value = withTiming(0.9, { duration: 60 });
+        scale.set(withTiming(0.9, { duration: 60 }));
       }}
       onPressOut={() => {
-        scale.value = withSpring(1, SPRING_CONFIG);
+        scale.set(withSpring(1, SPRING_CONFIG));
       }}
       onPress={onPress}
       style={styles.tabBtn}>

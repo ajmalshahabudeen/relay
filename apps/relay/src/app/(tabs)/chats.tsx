@@ -16,7 +16,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
   Platform,
@@ -28,7 +28,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Animated, { FadeInDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { RelayAvatar } from '@/components/avatar';
@@ -39,7 +38,7 @@ import { ProfilePhotoViewer } from '@/components/profile-photo-viewer';
 import { RelayLogoBadge } from '@/components/relay-logo';
 import { SignalDiagnosticsOverlay, SignalPill } from '@/components/signal-pill';
 import { StatusViewerModal } from '@/components/status-viewer-modal';
-import { BottomTabInset, Brand, Radii } from '@/constants/theme';
+import { BottomTabInset, Brand, Radii, type RelayPalette } from '@/constants/theme';
 import {
   formatConversationTime,
   formatDisappearingLabel,
@@ -63,9 +62,150 @@ const FILTERS: { id: FilterTab; label: string }[] = [
   { id: 'archived', label: 'Archived' },
 ];
 
+const ROW_HEIGHT = 64;
+const AVATAR_SIZE = 44;
+const AVATAR_SLOT = 52;
+const SEPARATOR_HEIGHT = StyleSheet.hairlineWidth;
+
+type ChatRowProps = {
+  item: Conversation;
+  currentUserId: string | undefined;
+  serverUrl: string | null;
+  isOnline: boolean;
+  typingText: string | null;
+  statusRing: 'none' | 'unviewed' | 'viewed';
+  isMuted: boolean;
+  palette: RelayPalette;
+  onOpenChat: (id: string) => void;
+  onOpenMenu: (conv: Conversation) => void;
+  onAvatarPress: (conv: Conversation) => void;
+};
+
+const ChatRow = memo(function ChatRow({
+  item,
+  currentUserId,
+  serverUrl,
+  isOnline,
+  typingText,
+  statusRing,
+  isMuted,
+  palette,
+  onOpenChat,
+  onOpenMenu,
+  onAvatarPress,
+}: ChatRowProps) {
+  const title = getConversationDisplayTitle(item, currentUserId);
+  const peer = getConversationPeer(item, currentUserId);
+  const last = item.lastMessage;
+  const isMine = last?.senderId === currentUserId;
+
+  return (
+    <Pressable
+      onPress={() => onOpenChat(item.id)}
+      onLongPress={() => {
+        hapticImpact(Haptics.ImpactFeedbackStyle.Medium);
+        onOpenMenu(item);
+      }}
+      style={({ pressed }) => [
+        styles.row,
+        {
+          backgroundColor: pressed ? palette.backgroundSelected : 'transparent',
+        },
+      ]}>
+      <RelayAvatar
+        name={title}
+        image={item.avatar || peer?.image}
+        seed={item.id}
+        kind={item.kind}
+        size={AVATAR_SIZE}
+        slotSize={AVATAR_SLOT}
+        compact
+        online={isOnline}
+        statusRing={statusRing}
+        serverUrl={serverUrl}
+        onPress={() => onAvatarPress(item)}
+      />
+
+      <View style={styles.rowBody}>
+        <View style={styles.rowTop}>
+          <View style={styles.titleCluster}>
+            <Text numberOfLines={1} style={[styles.rowTitle, { color: palette.text }]}>
+              {title}
+            </Text>
+            {item.disappearingSeconds ? (
+              <Timer size={11} color={palette.accentText} />
+            ) : null}
+          </View>
+          <Text
+            style={[
+              styles.rowTime,
+              {
+                color: item.unreadCount > 0 ? palette.accentText : palette.textMuted,
+                fontWeight: item.unreadCount > 0 ? '700' : '500',
+              },
+            ]}>
+            {formatConversationTime(last?.createdAt ?? item.updatedAt)}
+          </Text>
+        </View>
+
+        <View style={styles.rowBottom}>
+          <View style={styles.previewWrap}>
+            {typingText ? (
+              <Text numberOfLines={1} style={[styles.typingText, { color: palette.accentText }]}>
+                {typingText}
+              </Text>
+            ) : item.draft ? (
+              <Text numberOfLines={1} style={[styles.previewText, { color: palette.textSecondary }]}>
+                <Text style={{ color: palette.danger, fontWeight: '700' }}>Draft: </Text>
+                {item.draft}
+              </Text>
+            ) : (
+              <>
+                {isMine && last && !last.deletedForEveryoneAt ? (
+                  <MessageTicks status={last.status} size={13} />
+                ) : null}
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.previewText,
+                    {
+                      color: last?.deletedForEveryoneAt
+                        ? palette.textMuted
+                        : palette.textSecondary,
+                      fontStyle: last?.deletedForEveryoneAt ? 'italic' : 'normal',
+                    },
+                  ]}>
+                  {getMessagePreview(last)}
+                </Text>
+              </>
+            )}
+          </View>
+
+          <View style={styles.badgesRow}>
+            {item.pinned ? <Pin size={12} color={palette.textMuted} /> : null}
+            {isMuted ? <BellOff size={12} color={palette.textMuted} /> : null}
+            {item.unreadCount > 0 ? (
+              <View style={[styles.unreadPill, { backgroundColor: Brand.lime }]}>
+                <Text style={styles.unreadText}>
+                  {item.unreadCount > 99 ? '99+' : item.unreadCount}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
+      </View>
+    </Pressable>
+  );
+});
+
+const RowSeparator = memo(function RowSeparator({ color }: { color: string }) {
+  return <View style={[styles.separator, { backgroundColor: color }]} />;
+});
+
 export default function ChatsScreen() {
   const {
     user,
+    serverUrl,
     conversations,
     statuses,
     onlineUserIds,
@@ -82,6 +222,7 @@ export default function ChatsScreen() {
   const [filter, setFilter] = useState<FilterTab>('all');
   const [query, setQuery] = useState('');
   const [refreshing, setRefreshing] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [menuConv, setMenuConv] = useState<Conversation | null>(null);
   const [signalOpen, setSignalOpen] = useState(false);
   const [avatarMenuTarget, setAvatarMenuTarget] = useState<{
@@ -104,14 +245,18 @@ export default function ChatsScreen() {
     kind: 'direct' | 'group' | 'self';
   } | null>(null);
 
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 60_000);
+    return () => clearInterval(id);
+  }, []);
+
   const onlineSet = useMemo(() => new Set(onlineUserIds), [onlineUserIds]);
 
   // Group non-expired statuses by author, oldest → newest for story playback.
   const statusesByAuthor = useMemo(() => {
-    const now = Date.now();
     const map = new Map<string, StatusItem[]>();
     for (const s of statuses) {
-      if (new Date(s.expiresAt).getTime() <= now) continue;
+      if (new Date(s.expiresAt).getTime() <= nowMs) continue;
       const list = map.get(s.authorId) ?? [];
       list.push(s);
       map.set(s.authorId, list);
@@ -120,48 +265,59 @@ export default function ChatsScreen() {
       list.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     }
     return map;
-  }, [statuses]);
+  }, [nowMs, statuses]);
 
-  const handleAvatarPress = (conv: Conversation) => {
-    const title = getConversationDisplayTitle(conv, user?.id);
-    const peer = getConversationPeer(conv, user?.id);
-    const authorId = conv.kind === 'self' ? user?.id : peer?.id;
-    const authorStatuses = authorId ? statusesByAuthor.get(authorId) ?? [] : [];
-    const profileMeta = {
-      name: title,
-      subtitle:
-        conv.kind === 'self'
-          ? 'Saved Notes'
-          : conv.kind === 'group'
-            ? `${conv.members.length} members`
-            : peer?.username
-              ? `@${peer.username}`
-              : null,
-      image: conv.avatar || peer?.image || null,
-      seed: conv.id,
-      kind: conv.kind,
-    };
+  const handleOpenChat = useCallback((id: string) => {
+    router.push({ pathname: '/chat/[id]', params: { id } });
+  }, []);
 
-    hapticSelection();
+  const handleOpenMenu = useCallback((conv: Conversation) => {
+    setMenuConv(conv);
+  }, []);
 
-    // Status first when there is at least one unviewed update.
-    if (authorStatuses.length > 0) {
-      const firstUnviewedIdx = authorStatuses.findIndex((s) => !s.viewed);
-      if (firstUnviewedIdx !== -1) {
-        setStatusViewerState({
-          items: authorStatuses,
-          initialIndex: firstUnviewedIdx,
-        });
+  const handleAvatarPress = useCallback(
+    (conv: Conversation) => {
+      const title = getConversationDisplayTitle(conv, user?.id);
+      const peer = getConversationPeer(conv, user?.id);
+      const authorId = conv.kind === 'self' ? user?.id : peer?.id;
+      const authorStatuses = authorId ? statusesByAuthor.get(authorId) ?? [] : [];
+      const profileMeta = {
+        name: title,
+        subtitle:
+          conv.kind === 'self'
+            ? 'Saved Notes'
+            : conv.kind === 'group'
+              ? `${conv.members.length} members`
+              : peer?.username
+                ? `@${peer.username}`
+                : null,
+        image: conv.avatar || peer?.image || null,
+        seed: conv.id,
+        kind: conv.kind,
+      };
+
+      hapticSelection();
+
+      // Status first when there is at least one unviewed update.
+      if (authorStatuses.length > 0) {
+        const firstUnviewedIdx = authorStatuses.findIndex((s) => !s.viewed);
+        if (firstUnviewedIdx !== -1) {
+          setStatusViewerState({
+            items: authorStatuses,
+            initialIndex: firstUnviewedIdx,
+          });
+          return;
+        }
+        // All statuses already viewed → show menu to pick Status or Profile photo.
+        setAvatarMenuTarget({ ...profileMeta, statuses: authorStatuses });
         return;
       }
-      // All statuses already viewed → show menu to pick Status or Profile photo.
-      setAvatarMenuTarget({ ...profileMeta, statuses: authorStatuses });
-      return;
-    }
 
-    // No active status updates → open profile photo viewer directly.
-    setPhotoViewerTarget(profileMeta);
-  };
+      // No active status updates → open profile photo viewer directly.
+      setPhotoViewerTarget(profileMeta);
+    },
+    [statusesByAuthor, user?.id]
+  );
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -183,147 +339,139 @@ export default function ChatsScreen() {
     });
   }, [conversations, filter, query, user?.id]);
 
-  const handleRefresh = async () => {
+  const archivedCount = useMemo(
+    () => conversations.reduce((acc, c) => acc + (c.archived ? 1 : 0), 0),
+    [conversations]
+  );
+
+  const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     await refreshAll();
+    setNowMs(Date.now());
     setRefreshing(false);
-  };
+  }, [refreshAll]);
 
-  const openSelfNotes = async () => {
+  const openSelfNotes = useCallback(async () => {
     const res = await createConversation({ kind: 'self' });
     if (res.ok) router.push({ pathname: '/chat/[id]', params: { id: res.conversationId } });
-  };
+  }, [createConversation]);
 
-  const renderRow = ({ item, index }: { item: Conversation; index: number }) => {
-    const title = getConversationDisplayTitle(item, user?.id);
-    const peer = getConversationPeer(item, user?.id);
-    const isOnline = peer ? onlineSet.has(peer.id) : false;
-    const typingList = typingByConversation[item.id] ?? [];
-    const isTyping = typingList.length > 0;
-    const isMuted = Boolean(item.mutedUntil && new Date(item.mutedUntil) > new Date());
-    const last = item.lastMessage;
-    const isMine = last?.senderId === user?.id;
-    const authorId = item.kind === 'self' ? user?.id : peer?.id;
-    const authorStatuses = authorId ? statusesByAuthor.get(authorId) ?? [] : [];
-    const statusRing: 'none' | 'unviewed' | 'viewed' =
-      authorStatuses.length === 0
-        ? 'none'
-        : authorStatuses.some((s) => !s.viewed)
-          ? 'unviewed'
-          : 'viewed';
+  const keyExtractor = useCallback((item: Conversation) => item.id, []);
 
-    return (
-      <Animated.View entering={FadeInDown.delay(Math.min(index * 24, 180)).duration(240)}>
-        <Pressable
-          onPress={() => router.push({ pathname: '/chat/[id]', params: { id: item.id } })}
-          onLongPress={() => {
-            hapticImpact(Haptics.ImpactFeedbackStyle.Medium);
-            setMenuConv(item);
-          }}
-          style={({ pressed }) => [
-            styles.row,
-            {
-              backgroundColor: pressed ? palette.backgroundSelected : palette.card,
-              borderColor: palette.border,
-            },
-          ]}>
-          <RelayAvatar
-            name={title}
-            image={item.avatar || peer?.image}
-            seed={item.id}
-            kind={item.kind}
-            size={50}
-            online={isOnline}
-            statusRing={statusRing}
-            onPress={() => handleAvatarPress(item)}
-          />
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<Conversation> | null | undefined, index: number) => ({
+      length: ROW_HEIGHT,
+      offset: (ROW_HEIGHT + SEPARATOR_HEIGHT) * index,
+      index,
+    }),
+    []
+  );
 
-          <View style={styles.rowBody}>
-            <View style={styles.rowTop}>
-              <View style={styles.titleCluster}>
-                <Text numberOfLines={1} style={[styles.rowTitle, { color: palette.text }]}>
-                  {title}
-                </Text>
-                {item.disappearingSeconds ? (
-                  <Timer size={12} color={palette.accentText} />
-                ) : null}
-              </View>
-              <Text
-                style={[
-                  styles.rowTime,
-                  {
-                    color: item.unreadCount > 0 ? palette.accentText : palette.textMuted,
-                    fontWeight: item.unreadCount > 0 ? '700' : '500',
-                  },
-                ]}>
-                {formatConversationTime(last?.createdAt ?? item.updatedAt)}
-              </Text>
-            </View>
+  const ItemSeparator = useCallback(
+    () => <RowSeparator color={palette.border} />,
+    [palette.border]
+  );
 
-            <View style={styles.rowBottom}>
-              <View style={styles.previewWrap}>
-                {isTyping ? (
-                  <Text numberOfLines={1} style={[styles.typingText, { color: palette.accentText }]}>
-                    {item.kind === 'group' ? `${typingList[0]?.name} is typing…` : 'typing…'}
-                  </Text>
-                ) : item.draft ? (
-                  <Text numberOfLines={1} style={[styles.previewText, { color: palette.textSecondary }]}>
-                    <Text style={{ color: palette.danger, fontWeight: '700' }}>Draft: </Text>
-                    {item.draft}
-                  </Text>
-                ) : (
-                  <>
-                    {isMine && last && !last.deletedForEveryoneAt ? (
-                      <MessageTicks status={last.status} size={14} />
-                    ) : null}
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.previewText,
-                        {
-                          color: last?.deletedForEveryoneAt
-                            ? palette.textMuted
-                            : palette.textSecondary,
-                          fontStyle: last?.deletedForEveryoneAt ? 'italic' : 'normal',
-                        },
-                      ]}>
-                      {getMessagePreview(last)}
-                    </Text>
-                  </>
-                )}
-              </View>
+  const renderRow = useCallback(
+    ({ item }: { item: Conversation }) => {
+      const peer = getConversationPeer(item, user?.id);
+      const isOnline = peer ? onlineSet.has(peer.id) : false;
+      const typingList = typingByConversation[item.id] ?? [];
+      const typingText =
+        typingList.length > 0
+          ? item.kind === 'group'
+            ? `${typingList[0]?.name} is typing…`
+            : 'typing…'
+          : null;
+      const isMuted = Boolean(
+        item.mutedUntil && new Date(item.mutedUntil).getTime() > nowMs
+      );
+      const authorId = item.kind === 'self' ? user?.id : peer?.id;
+      const authorStatuses = authorId ? statusesByAuthor.get(authorId) ?? [] : [];
+      const statusRing: 'none' | 'unviewed' | 'viewed' =
+        authorStatuses.length === 0
+          ? 'none'
+          : authorStatuses.some((s) => !s.viewed)
+            ? 'unviewed'
+            : 'viewed';
 
-              <View style={styles.badgesRow}>
-                {item.pinned ? <Pin size={13} color={palette.textMuted} /> : null}
-                {isMuted ? <BellOff size={13} color={palette.textMuted} /> : null}
-                {item.unreadCount > 0 ? (
-                  <View style={[styles.unreadPill, { backgroundColor: Brand.lime }]}>
-                    <Text style={styles.unreadText}>
-                      {item.unreadCount > 99 ? '99+' : item.unreadCount}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-            </View>
-          </View>
-        </Pressable>
-      </Animated.View>
-    );
-  };
+      return (
+        <ChatRow
+          item={item}
+          currentUserId={user?.id}
+          serverUrl={serverUrl}
+          isOnline={isOnline}
+          typingText={typingText}
+          statusRing={statusRing}
+          isMuted={isMuted}
+          palette={palette}
+          onOpenChat={handleOpenChat}
+          onOpenMenu={handleOpenMenu}
+          onAvatarPress={handleAvatarPress}
+        />
+      );
+    },
+    [
+      handleAvatarPress,
+      handleOpenChat,
+      handleOpenMenu,
+      nowMs,
+      onlineSet,
+      palette,
+      serverUrl,
+      statusesByAuthor,
+      typingByConversation,
+      user?.id,
+    ]
+  );
 
-  const archivedCount = conversations.filter((c) => c.archived).length;
+  const listEmpty = useMemo(
+    () => (
+      <View style={styles.emptyWrap}>
+        <RelayLogoBadge size={54} pulse={false} />
+        <Text style={[styles.emptyTitle, { color: palette.text }]}>
+          {filter === 'all' ? 'No conversations yet' : `No ${filter} chats`}
+        </Text>
+        <Text style={[styles.emptySub, { color: palette.textSecondary }]}>
+          Start a private chat, create a group, or open Saved Notes for yourself.
+        </Text>
+        <View style={styles.emptyActions}>
+          <Pressable
+            onPress={() => router.push('/new-chat')}
+            style={[styles.emptyPrimary, { backgroundColor: Brand.lime }]}>
+            <MessageSquarePlus size={15} color={Brand.limeInk} strokeWidth={2.4} />
+            <Text style={[styles.emptyPrimaryText, { color: Brand.limeInk }]}>
+              New chat
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => void openSelfNotes()}
+            style={[
+              styles.emptySecondary,
+              { backgroundColor: palette.card, borderColor: palette.borderStrong },
+            ]}>
+            <Bookmark size={14} color={palette.text} />
+            <Text style={[styles.emptySecondaryText, { color: palette.text }]}>
+              Saved Notes
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+    ),
+    [filter, openSelfNotes, palette]
+  );
 
   return (
     <View style={[styles.root, { backgroundColor: palette.background }]}>
       <BlurTargetView ref={blurTargetRef ?? undefined} style={{ flex: 1 }}>
-        {/* Plain background-free header matching Status/Calls/Settings */}
+        {/* Plain background-free header */}
         <View
           style={[
             styles.plainHeader,
-            { paddingTop: Math.max(insets.top + 12, 20) },
+            { paddingTop: Math.max(insets.top + 8, 14) },
           ]}>
           <View style={styles.headerLeft}>
-            <RelayLogoBadge size={30} pulse={false} />
+            <RelayLogoBadge size={26} pulse={false} />
             <Text style={[styles.headerTitle, { color: palette.text }]}>Relay</Text>
           </View>
           <View style={styles.headerRight}>
@@ -333,20 +481,91 @@ export default function ChatsScreen() {
               onPress={() => router.push('/search')}
               hitSlop={8}
               style={styles.iconCircle}>
-              <Search size={19} color={palette.text} strokeWidth={2.2} />
+              <Search size={18} color={palette.text} strokeWidth={2.2} />
             </Pressable>
           </View>
         </View>
 
+        {/* Compact search & filter bar kept outside FlatList so getItemLayout stays exact */}
+        <View style={styles.controlsWrap}>
+          <View
+            style={[
+              styles.searchBox,
+              {
+                backgroundColor: palette.input,
+                borderColor: palette.border,
+              },
+            ]}>
+            <Search size={14} color={palette.textMuted} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search chats…"
+              placeholderTextColor={palette.textMuted}
+              returnKeyType="search"
+              style={[styles.searchInput, { color: palette.text }]}
+            />
+            {query ? (
+              <Pressable onPress={() => setQuery('')} hitSlop={8}>
+                <X size={14} color={palette.textMuted} />
+              </Pressable>
+            ) : (
+              <Pressable onPress={() => router.push('/search')} hitSlop={6}>
+                <Text style={[styles.searchJump, { color: palette.textMuted }]}>Messages</Text>
+              </Pressable>
+            )}
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filtersRow}>
+            {FILTERS.map((f) => {
+              const active = filter === f.id;
+              const label =
+                f.id === 'archived' && archivedCount > 0
+                  ? `Archived (${archivedCount})`
+                  : f.label;
+              return (
+                <Pressable
+                  key={f.id}
+                  onPress={() => setFilter(f.id)}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor: active ? Brand.lime : palette.backgroundElement,
+                      borderColor: active ? Brand.lime : palette.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.filterText,
+                      {
+                        color: active ? Brand.limeInk : palette.textSecondary,
+                        fontWeight: active ? '800' : '600',
+                      },
+                    ]}>
+                    {label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+
         <FlatList
           data={filtered}
-          keyExtractor={(item) => item.id}
+          keyExtractor={keyExtractor}
           renderItem={renderRow}
+          ItemSeparatorComponent={ItemSeparator}
+          getItemLayout={getItemLayout}
+          initialNumToRender={16}
+          maxToRenderPerBatch={12}
+          windowSize={9}
+          removeClippedSubviews={Platform.OS === 'android'}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{
-            paddingTop: 4,
-            paddingHorizontal: 14,
-            paddingBottom: BottomTabInset + 72,
-            gap: 8,
+            paddingBottom: BottomTabInset + 64,
             flexGrow: 1,
           }}
           refreshControl={
@@ -356,123 +575,23 @@ export default function ChatsScreen() {
               tintColor={Brand.lime}
             />
           }
-          ListHeaderComponent={
-            <View style={styles.listHeader}>
-              {/* Search bar */}
-              <Pressable
-                onPress={() => router.push('/search')}
-                style={[
-                  styles.searchBox,
-                  {
-                    backgroundColor: palette.card,
-                    borderColor: palette.border,
-                  },
-                ]}>
-                <Search size={16} color={palette.textMuted} />
-                <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Search chats or tap to search messages…"
-                  placeholderTextColor={palette.textMuted}
-                  style={[styles.searchInput, { color: palette.text }]}
-                />
-                {query ? (
-                  <Pressable onPress={() => setQuery('')} hitSlop={8}>
-                    <X size={15} color={palette.textMuted} />
-                  </Pressable>
-                ) : null}
-              </Pressable>
-
-              {/* Filter chips */}
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.filtersRow}>
-                {FILTERS.map((f) => {
-                  const active = filter === f.id;
-                  const label =
-                    f.id === 'archived' && archivedCount > 0
-                      ? `Archived (${archivedCount})`
-                      : f.label;
-                  return (
-                    <Pressable
-                      key={f.id}
-                      onPress={() => setFilter(f.id)}
-                      style={[
-                        styles.filterChip,
-                        {
-                          backgroundColor: active
-                            ? Brand.lime
-                            : palette.card,
-                          borderColor: active
-                            ? Brand.lime
-                            : palette.border,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.filterText,
-                          {
-                            color: active ? Brand.limeInk : palette.textSecondary,
-                            fontWeight: active ? '800' : '600',
-                          },
-                        ]}>
-                        {label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            </View>
-          }
-          ListEmptyComponent={
-            <View style={styles.emptyWrap}>
-              <RelayLogoBadge size={62} pulse={false} />
-              <Text style={[styles.emptyTitle, { color: palette.text }]}>
-                {filter === 'all' ? 'No conversations yet' : `No ${filter} chats`}
-              </Text>
-              <Text style={[styles.emptySub, { color: palette.textSecondary }]}>
-                Start a private chat, create a group, or open Saved Notes for yourself.
-              </Text>
-              <View style={styles.emptyActions}>
-                <Pressable
-                  onPress={() => router.push('/new-chat')}
-                  style={[styles.emptyPrimary, { backgroundColor: Brand.lime }]}>
-                  <MessageSquarePlus size={16} color={Brand.limeInk} strokeWidth={2.4} />
-                  <Text style={[styles.emptyPrimaryText, { color: Brand.limeInk }]}>
-                    New chat
-                  </Text>
-                </Pressable>
-                <Pressable
-                  onPress={() => void openSelfNotes()}
-                  style={[
-                    styles.emptySecondary,
-                    { backgroundColor: palette.card, borderColor: palette.borderStrong },
-                  ]}>
-                  <Bookmark size={15} color={palette.text} />
-                  <Text style={[styles.emptySecondaryText, { color: palette.text }]}>
-                    Saved Notes
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-          }
+          ListEmptyComponent={listEmpty}
         />
       </BlurTargetView>
 
-      {/* Floating lime compose FAB */}
+      {/* Compact floating lime compose FAB */}
       <Pressable
         accessibilityLabel="Start new chat"
         onPress={() => router.push('/new-chat')}
         style={({ pressed }) => [
           styles.fab,
           {
-            bottom: Math.max(insets.bottom + 94, 102),
+            bottom: Math.max(insets.bottom + 88, 96),
             backgroundColor: Brand.lime,
             transform: [{ scale: pressed ? 0.94 : 1 }],
           },
         ]}>
-        <MessageSquarePlus size={22} color={Brand.limeInk} strokeWidth={2.5} />
+        <MessageSquarePlus size={20} color={Brand.limeInk} strokeWidth={2.5} />
       </Pressable>
 
       {/* In-window blurred action menu */}
@@ -505,16 +624,16 @@ export default function ChatsScreen() {
               },
               {
                 label:
-                  menuConv.mutedUntil && new Date(menuConv.mutedUntil) > new Date()
+                  menuConv.mutedUntil && new Date(menuConv.mutedUntil).getTime() > nowMs
                     ? 'Unmute notifications'
                     : 'Mute for 8 hours',
                 Icon:
-                  menuConv.mutedUntil && new Date(menuConv.mutedUntil) > new Date()
+                  menuConv.mutedUntil && new Date(menuConv.mutedUntil).getTime() > nowMs
                     ? Volume2
                     : BellOff,
                 onPress: () => {
                   const currentlyMuted = Boolean(
-                    menuConv.mutedUntil && new Date(menuConv.mutedUntil) > new Date()
+                    menuConv.mutedUntil && new Date(menuConv.mutedUntil).getTime() > nowMs
                   );
                   void updateConversation(menuConv.id, {
                     mutedUntil: currentlyMuted
@@ -537,7 +656,8 @@ export default function ChatsScreen() {
               {
                 label: 'Chat info & settings',
                 Icon: Info,
-                onPress: () => router.push({ pathname: '/chat/info/[id]', params: { id: menuConv.id } }),
+                onPress: () =>
+                  router.push({ pathname: '/chat/info/[id]', params: { id: menuConv.id } }),
               },
             ].map(({ label, Icon, onPress }) => (
               <Pressable
@@ -585,6 +705,7 @@ export default function ChatsScreen() {
                 seed={avatarMenuTarget.seed}
                 kind={avatarMenuTarget.kind}
                 size={40}
+                serverUrl={serverUrl}
               />
               <View style={{ flex: 1 }}>
                 <Text numberOfLines={1} style={[styles.modalTitle, { color: palette.text }]}>
@@ -664,72 +785,84 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
+    paddingHorizontal: 14,
+    paddingBottom: 8,
   },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   headerTitle: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
-    letterSpacing: -0.7,
+    letterSpacing: -0.6,
   },
   headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
   },
   iconCircle: {
-    width: 34,
-    height: 34,
+    width: 32,
+    height: 32,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  listHeader: {
-    gap: 10,
-    marginBottom: 4,
+  controlsWrap: {
+    paddingHorizontal: 14,
+    paddingBottom: 6,
+    gap: 7,
   },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    borderRadius: 18,
+    gap: 8,
+    borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 11,
+    paddingVertical: 6.5,
   },
   searchInput: {
     flex: 1,
-    fontSize: 14,
+    fontSize: 13,
     padding: 0,
   },
+  searchJump: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
   filtersRow: {
-    gap: 7,
-    paddingVertical: 2,
+    gap: 6,
+    paddingVertical: 1,
   },
   filterChip: {
     borderRadius: Radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 10,
+    paddingVertical: 4.5,
   },
   filterText: {
-    fontSize: 12,
+    fontSize: 11.5,
   },
   row: {
+    height: ROW_HEIGHT,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: 22,
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  separator: {
+    height: SEPARATOR_HEIGHT,
+    marginLeft: 76,
+    marginRight: 14,
+    opacity: 0.7,
   },
   rowBody: {
     flex: 1,
-    gap: 4,
+    gap: 2,
+    justifyContent: 'center',
   },
   rowTop: {
     flexDirection: 'row',
@@ -740,13 +873,13 @@ const styles = StyleSheet.create({
   titleCluster: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     flex: 1,
   },
   rowTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    letterSpacing: -0.2,
+    fontSize: 14.5,
+    fontWeight: '700',
+    letterSpacing: -0.15,
     flexShrink: 1,
   },
   rowTime: {
@@ -762,108 +895,98 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 4,
   },
   previewText: {
-    fontSize: 13,
+    fontSize: 12.5,
     flexShrink: 1,
   },
   typingText: {
-    fontSize: 13,
-    fontWeight: '700',
+    fontSize: 12.5,
+    fontWeight: '600',
   },
   badgesRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   unreadPill: {
-    minWidth: 22,
-    height: 22,
+    minWidth: 19,
+    height: 19,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
   },
   unreadText: {
     color: Brand.limeInk,
-    fontSize: 11,
-    fontWeight: '900',
+    fontSize: 10,
+    fontWeight: '800',
   },
   fab: {
     position: 'absolute',
-    right: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 20,
+    right: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
     shadowColor: Brand.lime,
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.34,
-    shadowRadius: 16,
-    elevation: 10,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.3,
+    shadowRadius: 12,
+    elevation: 8,
     zIndex: 60,
   },
   emptyWrap: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 64,
+    paddingVertical: 56,
     paddingHorizontal: 28,
-    gap: 12,
+    gap: 10,
   },
   emptyTitle: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '800',
-    letterSpacing: -0.4,
+    letterSpacing: -0.3,
     marginTop: 4,
   },
   emptySub: {
     fontSize: 13,
     textAlign: 'center',
-    lineHeight: 19,
+    lineHeight: 18,
     maxWidth: 280,
   },
   emptyActions: {
     flexDirection: 'row',
     gap: 10,
-    marginTop: 8,
+    marginTop: 6,
   },
   emptyPrimary: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 6,
     borderRadius: Radii.pill,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   emptyPrimaryText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '800',
   },
   emptySecondary: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
+    gap: 6,
     borderRadius: Radii.pill,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 18,
-    paddingVertical: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
   },
   emptySecondaryText: {
-    fontSize: 14,
+    fontSize: 13.5,
     fontWeight: '700',
-  },
-  modalBackdrop: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalCardWrap: {
-    width: '100%',
-    maxWidth: 340,
   },
   modalCard: {
     padding: 16,
@@ -886,8 +1009,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     paddingHorizontal: 12,
-    paddingVertical: 13,
-    borderRadius: 16,
+    paddingVertical: 12,
+    borderRadius: 14,
   },
   menuLabel: {
     fontSize: 14,

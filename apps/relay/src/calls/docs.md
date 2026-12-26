@@ -1,0 +1,10 @@
+# `apps/relay/src/calls`
+
+Platform-safe WebRTC calling engine, native CallKit/Telecom bridge, runtime adapter loader, and video rendering view.
+
+## Files
+
+- `native-bridge.ts` — Zero-crash runtime capability detector (`detectCallCapabilities`, `buildIceConfiguration`, `requireCallFeatureMessage`) and dynamic adapter registry (`registerWebRtcAdapter`, `getWebRtcAdapter`, `registerCallTelecomAdapter`, `getCallTelecomAdapter`) with zero static top-level imports of native-only packages; guards Expo Go (`storeClient`) cleanly and auto-detects Web `RTCPeerConnection`. Created on 2026-12-26.
+- `call-engine.ts` — Reusable `CallEngine` audio/video state machine (`idle | created | ringing | connecting | active | reconnecting | ended | declined | busy | missed | failed`) handling outgoing/incoming invites, duplicate dedup, busy rejection, 45s ringing timeout → `missed`, atomic first-accept (`tryAtomicAccept` / `answered_elsewhere`), stale-call server reconciliation, polite/impolite SDP glare resolution, bounded ICE candidate queue flushed after `setRemoteDescription`, bounded 10s ICE restart on network change, `relayOnly` mode, mute/speaker/camera/flip controls, live `durationSec` anchored to `answeredAt`, `setIdentity`/`updateCallbacks`, and idempotent teardown/hangup. Created on 2026-12-26.
+- `runtime-adapters.ts` — Single-flight dynamic loader (`bootstrapCallAndBackgroundAdapters`, `createRuntimeLifecyclePlatform`, `getResolvedRtcView`, `subscribeTelecomEvents`) safely importing `expo-task-manager`, `expo-background-task`, `@livekit/react-native-webrtc`, and `expo-callkit-telecom` only on supported EAS Dev/Prod native builds (with `serverCallId <-> osSessionId` mapping and `CallEndedReason`/audio-route/VoIP-token event wiring). Created on 2026-12-26.
+- `call-media-view.tsx` — Memoized platform-safe `CallVideoView` rendering dynamically resolved native `RTCView` on Dev/Prod APK, `<video autoPlay playsInline>` with flattened styles on Web, and `null` fallback on Expo Go. Created on 2026-12-26.

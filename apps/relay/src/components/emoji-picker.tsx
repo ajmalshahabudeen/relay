@@ -1,7 +1,8 @@
 import { Delete, Search, X } from 'lucide-react-native';
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   FlatList,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -20,6 +21,8 @@ type EmojiEntry = {
   emoji: string;
   name: string;
   slug: string;
+  nameLower?: string;
+  slugLower?: string;
 };
 
 type EmojiGroup = {
@@ -27,6 +30,11 @@ type EmojiGroup = {
   label: string;
   shortIcon: string;
   emojis: EmojiEntry[];
+};
+
+type EmojiRowItem = {
+  key: string;
+  entries: EmojiEntry[];
 };
 
 const GROUP_META: Record<string, { label: string; icon: string }> = {
@@ -47,13 +55,20 @@ const ALL_GROUPS: EmojiGroup[] = (
   id: g.slug,
   label: GROUP_META[g.name]?.label ?? g.name,
   shortIcon: GROUP_META[g.name]?.icon ?? g.emojis[0]?.emoji ?? '😀',
-  emojis: g.emojis,
+  emojis: g.emojis.map((e) => ({
+    ...e,
+    nameLower: e.name.toLowerCase(),
+    slugLower: e.slug.toLowerCase(),
+  })),
 }));
 
+const GROUPS_BY_ID = new Map<string, EmojiGroup>(ALL_GROUPS.map((g) => [g.id, g]));
 const ALL_EMOJIS: EmojiEntry[] = ALL_GROUPS.flatMap((g) => g.emojis);
 const RECENT_KEY = 'relay.recent_emojis';
 const MAX_RECENT = 24;
 const COLS = 8;
+const ROW_HEIGHT = 38;
+const SPACER_INDICES = Array.from({ length: COLS }, (_, i) => i);
 
 const DEFAULT_STICKERS = [
   '🚀', '🔥', '✅', '💯', '🎉', '🫡', '🤝', '⚡',
@@ -61,15 +76,47 @@ const DEFAULT_STICKERS = [
   '😎', '🙌', '👏', '✨', '🙏', '💀', '👀', '🫶',
 ];
 
-function chunkRows(items: EmojiEntry[], size: number): EmojiEntry[][] {
-  const rows: EmojiEntry[][] = [];
+function chunkRows(items: EmojiEntry[], size: number, keyPrefix: string): EmojiRowItem[] {
+  const rows: EmojiRowItem[] = [];
   for (let i = 0; i < items.length; i += size) {
-    rows.push(items.slice(i, i + size));
+    const entries = items.slice(i, i + size);
+    const firstKey = entries[0]?.slug ?? String(i);
+    rows.push({ key: `${keyPrefix}-${i}-${firstKey}`, entries });
   }
   return rows;
 }
 
-export function EmojiPicker({
+const EmojiGridRow = memo(function EmojiGridRow({
+  entries,
+  pressedBg,
+  onPick,
+}: {
+  entries: EmojiEntry[];
+  pressedBg: string;
+  onPick: (emoji: string) => void;
+}) {
+  const missing = COLS - entries.length;
+  return (
+    <View style={styles.row}>
+      {entries.map((entry) => (
+        <Pressable
+          key={`${entry.slug}-${entry.emoji}`}
+          onPress={() => onPick(entry.emoji)}
+          style={({ pressed }) => [
+            styles.cell,
+            pressed ? { backgroundColor: pressedBg } : null,
+          ]}>
+          <Text style={styles.emojiChar}>{entry.emoji}</Text>
+        </Pressable>
+      ))}
+      {missing > 0
+        ? SPACER_INDICES.slice(0, missing).map((i) => <View key={`sp-${i}`} style={styles.cell} />)
+        : null}
+    </View>
+  );
+});
+
+export const EmojiPicker = memo(function EmojiPicker({
   height = 285,
   mode = 'composer',
   onSelectEmoji,
@@ -89,8 +136,9 @@ export function EmojiPicker({
   const [recent, setRecent] = useState<string[]>([]);
 
   useEffect(() => {
+    let active = true;
     void relayDb.getSetting(RECENT_KEY).then((raw) => {
-      if (!raw) return;
+      if (!active || !raw) return;
       try {
         const parsed = JSON.parse(raw) as unknown;
         if (Array.isArray(parsed)) {
@@ -100,39 +148,81 @@ export function EmojiPicker({
         // Ignore malformed cache.
       }
     });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const recordRecent = (emoji: string) => {
+  const recordRecent = useCallback((emoji: string) => {
     setRecent((prev) => {
       const next = [emoji, ...prev.filter((e) => e !== emoji)].slice(0, MAX_RECENT);
       void relayDb.setSetting(RECENT_KEY, JSON.stringify(next));
       return next;
     });
-  };
+  }, []);
 
-  const handlePick = (emoji: string) => {
-    hapticSelection();
-    recordRecent(emoji);
-    onSelectEmoji(emoji);
-  };
+  const handlePick = useCallback(
+    (emoji: string) => {
+      hapticSelection();
+      recordRecent(emoji);
+      onSelectEmoji(emoji);
+    },
+    [onSelectEmoji, recordRecent]
+  );
 
   const visibleEntries = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (q) {
       return ALL_EMOJIS.filter(
         (e) =>
-          e.name.toLowerCase().includes(q) ||
-          e.slug.toLowerCase().includes(q) ||
+          (e.nameLower ?? '').includes(q) ||
+          (e.slugLower ?? '').includes(q) ||
           e.emoji === q
       ).slice(0, 240);
     }
     if (activeGroupId === 'recent') {
       return recent.map((emoji) => ({ emoji, name: emoji, slug: emoji }));
     }
-    return ALL_GROUPS.find((g) => g.id === activeGroupId)?.emojis ?? [];
+    return GROUPS_BY_ID.get(activeGroupId)?.emojis ?? [];
   }, [activeGroupId, query, recent]);
 
-  const rows = useMemo(() => chunkRows(visibleEntries, COLS), [visibleEntries]);
+  const rows = useMemo(
+    () => chunkRows(visibleEntries, COLS, query ? 'q' : activeGroupId),
+    [activeGroupId, query, visibleEntries]
+  );
+
+  const keyExtractor = useCallback((row: EmojiRowItem) => row.key, []);
+
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<EmojiRowItem> | null | undefined, index: number) => ({
+      length: ROW_HEIGHT,
+      offset: ROW_HEIGHT * index,
+      index,
+    }),
+    []
+  );
+
+  const renderRow = useCallback(
+    ({ item: row }: { item: EmojiRowItem }) => (
+      <EmojiGridRow
+        entries={row.entries}
+        pressedBg={palette.backgroundElement}
+        onPick={handlePick}
+      />
+    ),
+    [handlePick, palette.backgroundElement]
+  );
+
+  const emptyComponent = useMemo(
+    () => (
+      <View style={styles.emptyWrap}>
+        <Text style={[styles.emptyText, { color: palette.textMuted }]}>
+          No matching emojis
+        </Text>
+      </View>
+    ),
+    [palette.textMuted]
+  );
 
   return (
     <View style={[styles.container, { height }]}>
@@ -267,42 +357,19 @@ export function EmojiPicker({
 
           <FlatList
             data={rows}
-            keyExtractor={(_row, idx) => `${activeGroupId}-${query}-${idx}`}
+            keyExtractor={keyExtractor}
+            getItemLayout={getItemLayout}
+            renderItem={renderRow}
             style={styles.gridList}
             keyboardShouldPersistTaps="handled"
             nestedScrollEnabled
             showsVerticalScrollIndicator={false}
             initialNumToRender={10}
-            maxToRenderPerBatch={12}
+            maxToRenderPerBatch={10}
             windowSize={5}
+            removeClippedSubviews={Platform.OS === 'android'}
             contentContainerStyle={styles.gridContent}
-            renderItem={({ item: row }) => (
-              <View style={styles.row}>
-                {row.map((entry) => (
-                  <Pressable
-                    key={entry.slug + entry.emoji}
-                    onPress={() => handlePick(entry.emoji)}
-                    style={({ pressed }) => [
-                      styles.cell,
-                      pressed ? { backgroundColor: palette.backgroundElement } : null,
-                    ]}>
-                    <Text style={styles.emojiChar}>{entry.emoji}</Text>
-                  </Pressable>
-                ))}
-                {row.length < COLS
-                  ? Array.from({ length: COLS - row.length }).map((_, i) => (
-                      <View key={`sp-${i}`} style={styles.cell} />
-                    ))
-                  : null}
-              </View>
-            )}
-            ListEmptyComponent={
-              <View style={styles.emptyWrap}>
-                <Text style={[styles.emptyText, { color: palette.textMuted }]}>
-                  No matching emojis
-                </Text>
-              </View>
-            }
+            ListEmptyComponent={emptyComponent}
           />
 
           {mode === 'composer' && onBackspace ? (
@@ -310,7 +377,7 @@ export function EmojiPicker({
               <Text numberOfLines={1} style={[styles.countLabel, { color: palette.textMuted }]}>
                 {query
                   ? `${visibleEntries.length} results`
-                  : ALL_GROUPS.find((g) => g.id === activeGroupId)?.label ?? 'Recent'}
+                  : GROUPS_BY_ID.get(activeGroupId)?.label ?? 'Recent'}
               </Text>
               <Pressable
                 accessibilityLabel="Delete last character"
@@ -327,7 +394,7 @@ export function EmojiPicker({
       )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   container: {
@@ -408,10 +475,11 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    height: ROW_HEIGHT,
   },
   cell: {
     flex: 1,
-    height: 38,
+    height: ROW_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,

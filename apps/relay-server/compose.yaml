@@ -116,8 +116,9 @@ services:
       AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
       AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
       MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,pushDevice}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,relayFileChunk,relayFileRecipient,pushDevice,device,outboxJob,pollVote,callSignalQueue,statusView,userReport}
       PUSH_ENABLED: ${PUSH_ENABLED:-true}
+      PUSH_ALLOW_PRIVATE_HTTP: ${PUSH_ALLOW_PRIVATE_HTTP:-false}
       PUSH_DEFAULT_NTFY_URL: ${PUSH_DEFAULT_NTFY_URL:-}
       PUSH_DEFAULT_NTFY_TOKEN: ${PUSH_DEFAULT_NTFY_TOKEN:-}
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
@@ -128,6 +129,16 @@ services:
       APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}
       APNS_USE_SANDBOX: ${APNS_USE_SANDBOX:-false}
       EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
+      TURN_SECRET: ${TURN_SECRET:-}
+      TURN_REALM: ${TURN_REALM:-relay.local}
+      TURN_URLS: ${TURN_URLS:-}
+      TURN_TTL_SECONDS: ${TURN_TTL_SECONDS:-3600}
+      CALL_RING_TIMEOUT_SECONDS: ${CALL_RING_TIMEOUT_SECONDS:-45}
+      MEDIA_TICKET_TTL_SECONDS: ${MEDIA_TICKET_TTL_SECONDS:-300}
+      MEDIA_CHUNK_SIZE_BYTES: ${MEDIA_CHUNK_SIZE_BYTES:-1048576}
+      MEDIA_MAX_CHUNKS: ${MEDIA_MAX_CHUNKS:-4096}
+      MEDIA_UPLOAD_TTL_HOURS: ${MEDIA_UPLOAD_TTL_HOURS:-24}
+      MEDIA_PER_USER_QUOTA_BYTES: ${MEDIA_PER_USER_QUOTA_BYTES:-5368709120}
       SPOOL_DIR: /spool
       AVATARS_DIR: /avatars
       FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
@@ -180,12 +191,16 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://${POSTGRES_USER:-relay}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.docker}@postgres:5432/${POSTGRES_DB:-relay}
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.docker}@redis:6379/0
+      OPS_API_TOKEN: ${OPS_API_TOKEN:?Set OPS_API_TOKEN in .env.docker}
+      STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env.docker}
       DRAMATIQ_PROCESSES: ${DRAMATIQ_PROCESSES:-1}
       DRAMATIQ_THREADS: ${DRAMATIQ_THREADS:-4}
       BACKUP_DIR: /backups
       BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,pushDevice}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,relayFileChunk,relayFileRecipient,pushDevice,device,outboxJob,pollVote,callSignalQueue,statusView,userReport}
       PUSH_ENABLED: ${PUSH_ENABLED:-true}
+      PUSH_ALLOW_PRIVATE_HTTP: ${PUSH_ALLOW_PRIVATE_HTTP:-false}
       PUSH_DEFAULT_NTFY_URL: ${PUSH_DEFAULT_NTFY_URL:-}
       PUSH_DEFAULT_NTFY_TOKEN: ${PUSH_DEFAULT_NTFY_TOKEN:-}
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
@@ -196,6 +211,8 @@ services:
       APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}
       APNS_USE_SANDBOX: ${APNS_USE_SANDBOX:-false}
       EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
+      CALL_RING_TIMEOUT_SECONDS: ${CALL_RING_TIMEOUT_SECONDS:-45}
+      MEDIA_UPLOAD_TTL_HOURS: ${MEDIA_UPLOAD_TTL_HOURS:-24}
       SPOOL_DIR: /spool
       FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
     volumes:
@@ -237,6 +254,9 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: postgresql://${POSTGRES_USER:-relay}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env.docker}@postgres:5432/${POSTGRES_DB:-relay}
       REDIS_URL: redis://:${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env.docker}@redis:6379/0
+      OPS_API_TOKEN: ${OPS_API_TOKEN:?Set OPS_API_TOKEN in .env.docker}
+      STORAGE_ENCRYPTION_KEY: ${STORAGE_ENCRYPTION_KEY:-}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in .env.docker}
       BACKUP_DIR: /backups
       BACKUP_INTERVAL_SECONDS: ${BACKUP_INTERVAL_SECONDS:-1800}
       BACKUP_RETENTION_COUNT: ${BACKUP_RETENTION_COUNT:-10}
@@ -248,8 +268,9 @@ services:
       AUTO_RESTORE_ENABLED: ${AUTO_RESTORE_ENABLED:-true}
       AUTO_REPAIR_COOLDOWN_SECONDS: ${AUTO_REPAIR_COOLDOWN_SECONDS:-300}
       MAX_REPAIRS_PER_HOUR: ${MAX_REPAIRS_PER_HOUR:-3}
-      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,pushDevice}
+      REQUIRED_DB_TABLES: ${REQUIRED_DB_TABLES:-user,session,account,verification,passkey,organization,member,invitation,twoFactor,storageProvider,relayFile,relayFileChunk,relayFileRecipient,pushDevice,device,outboxJob,pollVote,callSignalQueue,statusView,userReport}
       PUSH_ENABLED: ${PUSH_ENABLED:-true}
+      PUSH_ALLOW_PRIVATE_HTTP: ${PUSH_ALLOW_PRIVATE_HTTP:-false}
       PUSH_DEFAULT_NTFY_URL: ${PUSH_DEFAULT_NTFY_URL:-}
       PUSH_DEFAULT_NTFY_TOKEN: ${PUSH_DEFAULT_NTFY_TOKEN:-}
       FCM_PROJECT_ID: ${FCM_PROJECT_ID:-}
@@ -260,6 +281,8 @@ services:
       APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}
       APNS_USE_SANDBOX: ${APNS_USE_SANDBOX:-false}
       EXPO_PUSH_ACCESS_TOKEN: ${EXPO_PUSH_ACCESS_TOKEN:-}
+      CALL_RING_TIMEOUT_SECONDS: ${CALL_RING_TIMEOUT_SECONDS:-45}
+      MEDIA_UPLOAD_TTL_HOURS: ${MEDIA_UPLOAD_TTL_HOURS:-24}
       SPOOL_DIR: /spool
       FILE_INACTIVITY_DAYS: ${FILE_INACTIVITY_DAYS:-60}
       CLEANUP_INTERVAL_SECONDS: ${CLEANUP_INTERVAL_SECONDS:-900}
@@ -337,5 +360,30 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+    networks:
+      - relay-net
+
+  # Optional TURN relay server for WebRTC voice/video calls across NATs.
+  # Enable with: docker compose --profile turn up -d
+  coturn:
+    profiles: ["turn"]
+    image: coturn/coturn:latest
+    container_name: relay-server-coturn
+    restart: unless-stopped
+    command:
+      [
+        "turnserver",
+        "-c",
+        "/etc/coturn/turnserver.conf",
+        "--realm=${TURN_REALM:-relay.local}",
+        "--static-auth-secret=${TURN_SECRET:?Set TURN_SECRET in .env.docker to enable coturn}",
+      ]
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    ports:
+      - "${TURN_PORT:-3478}:3478/udp"
+      - "${TURN_PORT:-3478}:3478/tcp"
+      - "${TURNS_PORT:-5349}:5349/tcp"
+      - "49160-49200:49160-49200/udp"
     networks:
       - relay-net

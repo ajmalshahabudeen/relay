@@ -4,11 +4,14 @@
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/ui": "~58.2.1",
+    "@livekit/react-native-webrtc": "150.2.0",
     "expo": "~58.1.5",
     "expo-application": "~58.1.2",
     "expo-audio": "~58.0.12",
+    "expo-background-task": "~58.0.16",
     "expo-blur": "~58.0.7",
     "expo-build-properties": "~58.0.12",
+    "expo-callkit-telecom": "1.0.1",
     "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
     "expo-crypto": "~58.0.9",
@@ -24,6 +27,7 @@
     "expo-linear-gradient": "~58.0.4",
     "expo-linking": "~58.0.18",
     "expo-local-authentication": "~58.0.3",
+    "expo-media-library": "~58.0.15",
     "expo-network": "~58.0.6",
     "expo-notifications": "~58.1.12",
     "expo-router": "~58.1.2",
@@ -34,6 +38,7 @@
     "expo-status-bar": "~58.0.6",
     "expo-symbols": "~58.0.5",
     "expo-system-ui": "~58.0.7",
+    "expo-task-manager": "~58.0.17",
     "expo-video": "~58.0.14",
     "expo-web-browser": "~58.1.0",
     "lucide-react-native": "^1.96.0",
@@ -54,6 +59,8 @@
   "devDependencies": {
     "@types/qrcode": "^1.5.6",
     "@types/react": "~19.3.0",
+    "eslint": "~9.39.5",
+    "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
   },
   "scripts": {
@@ -62,7 +69,9 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "private": true
 }

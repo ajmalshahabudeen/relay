@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { prisma } from "@workspace/db";
 import { z } from "zod";
 import { getClientSession } from "@/lib/client-session";
@@ -35,6 +36,9 @@ export async function POST(
   if (!msg || msg.kind !== "poll" || !msg.pollJson) {
     return corsJson(request, { error: "Poll message not found." }, 404);
   }
+  if (msg.deletedForEveryoneAt) {
+    return corsJson(request, { error: "Cannot vote on a deleted poll." }, 400);
+  }
   const member = await assertConversationMember(msg.conversationId, session.user.id);
   if (!member) {
     return corsJson(request, { error: "Forbidden." }, 403);
@@ -52,31 +56,68 @@ export async function POST(
     return corsJson(request, { error: "Malformed poll payload." }, 400);
   }
 
-  const nextOptions = poll.options.map((opt) => {
-    const votes = Array.isArray(opt.votes) ? [...opt.votes] : [];
-    const hasVoted = votes.includes(session.user.id);
-    if (opt.id === parsed.data.optionId) {
-      return {
-        ...opt,
-        votes: hasVoted
-          ? votes.filter((u) => u !== session.user.id)
-          : [...votes, session.user.id],
-      };
-    }
-    if (!poll.allowMultiple && hasVoted) {
-      return { ...opt, votes: votes.filter((u) => u !== session.user.id) };
-    }
-    return { ...opt, votes };
-  });
+  if (!poll.options.some((o) => o.id === parsed.data.optionId)) {
+    return corsJson(request, { error: "Unknown poll option." }, 400);
+  }
 
-  const updatedPollJson = JSON.stringify({ ...poll, options: nextOptions });
-  const ev = await prisma.$transaction(async (tx) => {
+  const eventId = `evt_${crypto.randomUUID().replaceAll("-", "")}`;
+  const res = await prisma.$transaction(async (tx) => {
+    // Atomic normalized PollVote rows prevent lost updates under concurrent voting.
+    const existingVote = await tx.pollVote.findUnique({
+      where: {
+        messageId_optionId_userId: {
+          messageId,
+          optionId: parsed.data.optionId,
+          userId: session.user.id,
+        },
+      },
+    });
+
+    if (existingVote) {
+      await tx.pollVote.delete({ where: { id: existingVote.id } });
+    } else {
+      if (!poll.allowMultiple) {
+        await tx.pollVote.deleteMany({
+          where: { messageId, userId: session.user.id },
+        });
+      }
+      await tx.pollVote.create({
+        data: {
+          id: `pv_${crypto.randomUUID().replaceAll("-", "").slice(0, 18)}`,
+          messageId,
+          optionId: parsed.data.optionId,
+          userId: session.user.id,
+        },
+      });
+    }
+
+    const allVotes = await tx.pollVote.findMany({
+      where: { messageId },
+      select: { optionId: true, userId: true },
+    });
+    const votesByOption = new Map<string, string[]>();
+    for (const v of allVotes) {
+      const list = votesByOption.get(v.optionId) ?? [];
+      list.push(v.userId);
+      votesByOption.set(v.optionId, list);
+    }
+
+    const updatedPollJson = JSON.stringify({
+      ...poll,
+      options: poll.options.map((opt) => ({
+        ...opt,
+        votes: votesByOption.get(opt.id) ?? [],
+      })),
+    });
+
     await tx.message.update({
       where: { id: messageId },
-      data: { pollJson: updatedPollJson },
+      data: { pollJson: updatedPollJson, version: { increment: 1 } },
     });
-    return tx.messageEvent.create({
+    const ev = await tx.messageEvent.create({
       data: {
+        eventId,
+        schemaVersion: 1,
         conversationId: msg.conversationId,
         messageId,
         actorId: session.user.id,
@@ -88,20 +129,23 @@ export async function POST(
         }),
       },
     });
+    return { updatedPollJson, eventSeq: ev.seq.toString() };
   });
 
   const memberIds = await getConversationMemberIds(msg.conversationId);
   await publishToUsers(memberIds, "chat.event", {
-    eventSeq: ev.seq.toString(),
+    eventId,
+    eventSeq: res.eventSeq,
     type: "poll.voted",
     conversationId: msg.conversationId,
     messageId,
-    pollJson: updatedPollJson,
+    pollJson: res.updatedPollJson,
   });
 
   return corsJson(request, {
     ok: true,
-    pollJson: updatedPollJson,
-    eventSeq: ev.seq.toString(),
+    pollJson: res.updatedPollJson,
+    eventId,
+    eventSeq: res.eventSeq,
   });
 }

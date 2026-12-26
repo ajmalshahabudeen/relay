@@ -52,6 +52,7 @@ export async function POST(
   });
 
   const action = existing ? "removed" : "added";
+  const eventId = `evt_${crypto.randomUUID().replaceAll("-", "")}`;
   const ev = await prisma.$transaction(async (tx) => {
     if (existing) {
       await tx.messageReaction.delete({ where: { id: existing.id } });
@@ -67,6 +68,8 @@ export async function POST(
     }
     return tx.messageEvent.create({
       data: {
+        eventId,
+        schemaVersion: 1,
         conversationId: msg.conversationId,
         messageId,
         actorId: session.user.id,
@@ -84,6 +87,7 @@ export async function POST(
 
   const memberIds = await getConversationMemberIds(msg.conversationId);
   await publishToUsers(memberIds, "chat.event", {
+    eventId,
     eventSeq: ev.seq.toString(),
     type: "reaction.updated",
     conversationId: msg.conversationId,
@@ -93,5 +97,5 @@ export async function POST(
     action,
   });
 
-  return corsJson(request, { ok: true, action, emoji, eventSeq: ev.seq.toString() });
+  return corsJson(request, { ok: true, action, emoji, eventId, eventSeq: ev.seq.toString() });
 }

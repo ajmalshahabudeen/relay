@@ -15,6 +15,7 @@ import {
   CheckSquare,
   ChevronDown,
   Copy,
+  Download,
   Edit3,
   Eye,
   FileAudio,
@@ -78,17 +79,36 @@ import {
   formatDuration,
   formatLastSeen,
   formatShortTime,
+  generateClientId,
   getConversationDisplayTitle,
   getConversationPeer,
   parseRichMessage,
 } from '@/lib/format';
 import { hapticImpact, hapticSelection } from '@/lib/haptics';
 import {
+  exportToDeviceGallery,
+  persistLocalMedia,
+  shareLocalFile,
+} from '@/lib/relay-folders';
+import {
+  cancelVoiceRecording,
+  pauseVoiceNote,
+  playVoiceNote,
+  setPlaybackRate as setVoicePlaybackRate,
+  startVoiceRecording,
+  stopVoicePlayback,
+  stopVoiceRecording,
+  subscribeVoicePlayback,
+  type PlaybackRate,
+  type VoicePlaybackState,
+} from '@/lib/voice-notes';
+import {
   DEFAULT_WALLPAPER,
   getEffectiveChatWallpaper,
   getPresetColors,
   resolveOverlayColor,
 } from '@/lib/wallpaper';
+import { useCall } from '@/providers/call-provider';
 import { useRelay } from '@/providers/relay-provider';
 import { useRelayTheme } from '@/providers/theme-provider';
 import type { AttachmentMeta, ChatMessage, ChatWallpaperConfig, PollData } from '@/types/relay';
@@ -245,9 +265,13 @@ export default function ChatScreen() {
     votePoll,
     sendReceipts,
     sendTyping,
-    startCall,
+    pushBanner,
+    retryMessage,
+    downloadMessageMedia,
+    markVoicePlayed,
     activeConversationIdRef,
   } = useRelay();
+  const { startCall: startWebRtcCall } = useCall();
   const { palette, isDark } = useRelayTheme();
   const insets = useSafeAreaInsets();
   const { width: screenWidth } = useWindowDimensions();
@@ -288,7 +312,15 @@ export default function ChatScreen() {
   const hasMoreLocalRef = useRef(false);
   const hasMoreRemoteRef = useRef(true);
   const messagesRef = useRef<ChatMessage[]>([]);
-  messagesRef.current = messages;
+  const mountedRef = useRef(true);
+  const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingDraftRef = useRef<string | null>(null);
+  const seededDraftConvRef = useRef<string | null>(null);
+  const [downloadingIds, setDownloadingIds] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   // Media viewer & local wallpaper state
   const [viewerItemId, setViewerItemId] = useState<string | null>(null);
@@ -305,30 +337,68 @@ export default function ChatScreen() {
   const [pollOpt1, setPollOpt1] = useState('');
   const [pollOpt2, setPollOpt2] = useState('');
 
-  // Voice recording mock/timer state (real expo-audio integration noted in todo-file.md)
+  // Real expo-audio voice recording & single-active playback state
   const [recording, setRecording] = useState(false);
   const [recordSec, setRecordSec] = useState(0);
-  const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(null);
-  const [playbackSpeed, setPlaybackSpeed] = useState<1 | 1.5 | 2>(1);
+  const [playbackSpeed, setPlaybackSpeed] = useState<PlaybackRate>(1);
+  const [voiceState, setVoiceState] = useState<VoicePlaybackState>({
+    activeId: null,
+    uri: null,
+    isPlaying: false,
+    isBuffering: false,
+    positionMs: 0,
+    durationMs: 0,
+    rate: 1,
+    didJustFinish: false,
+    error: null,
+  });
 
   const typingStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    mountedRef.current = true;
     activeConversationIdRef.current = conversationId;
+    const unsubVoice = subscribeVoicePlayback((state) => {
+      if (!mountedRef.current) return;
+      setVoiceState(state);
+      setPlaybackSpeed(state.rate);
+    });
     return () => {
-      if (scrollClearTimerRef.current) clearTimeout(scrollClearTimerRef.current);
+      mountedRef.current = false;
+      unsubVoice();
+      if (scrollClearTimerRef.current) {
+        clearTimeout(scrollClearTimerRef.current);
+        scrollClearTimerRef.current = null;
+      }
+      if (typingStopRef.current) {
+        clearTimeout(typingStopRef.current);
+        typingStopRef.current = null;
+      }
+      if (draftSaveTimerRef.current) {
+        clearTimeout(draftSaveTimerRef.current);
+        draftSaveTimerRef.current = null;
+      }
+      if (pendingDraftRef.current !== null && conversationId) {
+        void relayDb.updateDraft(conversationId, pendingDraftRef.current);
+        pendingDraftRef.current = null;
+      }
+      void cancelVoiceRecording();
+      stopVoicePlayback();
       if (activeConversationIdRef.current === conversationId) {
         activeConversationIdRef.current = null;
       }
     };
   }, [activeConversationIdRef, conversationId]);
 
-  const scrollToLatest = useCallback((animated = true) => {
-    setUnseenNewCount(0);
-    setShowScrollBottom(false);
-    isScrolledUpRef.current = false;
-    flatListRef.current?.scrollToOffset({ offset: 0, animated });
-  }, []);
+  const scrollToLatest = useCallback(
+    (animated = true) => {
+      setUnseenNewCount(0);
+      setShowScrollBottom(false);
+      isScrolledUpRef.current = false;
+      flatListRef.current?.scrollToOffset({ offset: 0, animated });
+    },
+    [setShowScrollBottom, setUnseenNewCount]
+  );
 
   const markVisibleUnreadRead = useCallback(
     (items: ChatMessage[]) => {
@@ -342,81 +412,27 @@ export default function ChatScreen() {
     [conversationId, sendReceipts, user?.id]
   );
 
-  // Initial load: instant latest page from local DB, then delta sync head from server.
-  const loadInitial = useCallback(async () => {
-    if (!conversationId) return;
-    loadingOlderRef.current = false;
-    isScrolledUpRef.current = false;
-    setLoadingInitial(true);
-    setLoadingOlder(false);
-    setUnseenNewCount(0);
-    hasMoreLocalRef.current = false;
-    hasMoreRemoteRef.current = Boolean(serverUrl && token);
-
-    const localPage = await relayDb.getMessagesPage(conversationId, { limit: PAGE_SIZE });
-    hasMoreLocalRef.current = localPage.hasMore;
-    setMessages(localPage.messages);
-    setHasMoreOlder(localPage.hasMore || Boolean(serverUrl && token));
-    setLoadingInitial(false);
-
-    if (serverUrl && token) {
-      const res = await relayFetch<{ messages: ChatMessage[]; hasMore?: boolean }>(
-        serverUrl,
-        `/api/client/conversations/${encodeURIComponent(conversationId)}/messages?limit=${PAGE_SIZE}`,
-        { token }
-      );
-      if (res.ok && Array.isArray(res.data.messages)) {
-        const mapped = res.data.messages.map((m) => mapRemoteMessage(m, user?.id));
-        await relayDb.upsertMessages(mapped);
-        const remoteHasMore = Boolean(res.data.hasMore);
-        hasMoreRemoteRef.current = remoteHasMore;
-
-        const refreshedLocal = await relayDb.getMessagesPage(conversationId, {
-          limit: PAGE_SIZE,
-        });
-        hasMoreLocalRef.current = refreshedLocal.hasMore;
-        setMessages((prev) => mergeMessagesDesc(prev, refreshedLocal.messages));
-        setHasMoreOlder(refreshedLocal.hasMore || remoteHasMore);
-        markVisibleUnreadRead(mapped);
-      }
-    }
-  }, [conversationId, markVisibleUnreadRead, serverUrl, token, user?.id]);
-
-  // Refreshes latest head without collapsing older pages the user already loaded.
-  const loadLocalAndRemote = useCallback(async () => {
+  // Fast local-only head refresh (used for live WS events — avoids redundant HTTP calls).
+  const loadLocalOnly = useCallback(async () => {
     if (!conversationId) return;
     const prevIds = new Set(messagesRef.current.map((m) => m.id));
     const localPage = await relayDb.getMessagesPage(conversationId, { limit: PAGE_SIZE });
+    if (!mountedRef.current) return;
+    hasMoreLocalRef.current = localPage.hasMore || hasMoreLocalRef.current;
     setMessages((prev) => mergeMessagesDesc(prev, localPage.messages));
 
-    if (serverUrl && token) {
-      const res = await relayFetch<{ messages: ChatMessage[]; hasMore?: boolean }>(
-        serverUrl,
-        `/api/client/conversations/${encodeURIComponent(conversationId)}/messages?limit=${PAGE_SIZE}`,
-        { token }
-      );
-      if (res.ok && Array.isArray(res.data.messages)) {
-        const mapped = res.data.messages.map((m) => mapRemoteMessage(m, user?.id));
-        await relayDb.upsertMessages(mapped);
-        const refreshedLocal = await relayDb.getMessagesPage(conversationId, {
-          limit: PAGE_SIZE,
-        });
-        setMessages((prev) => mergeMessagesDesc(prev, refreshedLocal.messages));
-
-        const newlyArrivedOthers = mapped.filter(
-          (m) =>
-            !prevIds.has(m.id) &&
-            m.senderId !== user?.id &&
-            !m.deletedForEveryoneAt
-        );
-        if (newlyArrivedOthers.length > 0 && isScrolledUpRef.current) {
-          setUnseenNewCount((c) => c + newlyArrivedOthers.length);
-        } else {
-          markVisibleUnreadRead(mapped);
-        }
-      }
+    const newlyArrivedOthers = localPage.messages.filter(
+      (m) =>
+        !prevIds.has(m.id) &&
+        m.senderId !== user?.id &&
+        !m.deletedForEveryoneAt
+    );
+    if (newlyArrivedOthers.length > 0 && isScrolledUpRef.current) {
+      setUnseenNewCount((c) => c + newlyArrivedOthers.length);
+    } else if (newlyArrivedOthers.length > 0) {
+      markVisibleUnreadRead(newlyArrivedOthers);
     }
-  }, [conversationId, markVisibleUnreadRead, serverUrl, token, user?.id]);
+  }, [conversationId, markVisibleUnreadRead, setMessages, setUnseenNewCount, user?.id]);
 
   // Progressive older-message loader (latest -> oldest as user scrolls up).
   const loadOlderMessages = useCallback(async () => {
@@ -442,7 +458,9 @@ export default function ChatScreen() {
       hasMoreLocalRef.current = localOlder.hasMore;
       if (localOlder.messages.length > 0) {
         appendedCount += localOlder.messages.length;
-        setMessages((prev) => mergeMessagesDesc(prev, localOlder.messages));
+        if (mountedRef.current) {
+          setMessages((prev) => mergeMessagesDesc(prev, localOlder.messages));
+        }
       }
 
       // 2. If cache ran dry (or returned less than a full page), fetch older page from server.
@@ -470,7 +488,9 @@ export default function ChatScreen() {
               await relayDb.upsertMessages(mapped);
               const knownIds = new Set(mergedSoFar.map((m) => m.id));
               appendedCount += mapped.filter((m) => !knownIds.has(m.id)).length;
-              setMessages((prev) => mergeMessagesDesc(prev, mapped));
+              if (mountedRef.current) {
+                setMessages((prev) => mergeMessagesDesc(prev, mapped));
+              }
             }
           } else {
             hasMoreRemoteRef.current = false;
@@ -480,56 +500,140 @@ export default function ChatScreen() {
         }
       }
 
-      setHasMoreOlder(hasMoreLocalRef.current || hasMoreRemoteRef.current);
-      if (appendedCount === 0 && !hasMoreLocalRef.current && !hasMoreRemoteRef.current) {
-        setHasMoreOlder(false);
+      if (mountedRef.current) {
+        setHasMoreOlder(hasMoreLocalRef.current || hasMoreRemoteRef.current);
+        if (appendedCount === 0 && !hasMoreLocalRef.current && !hasMoreRemoteRef.current) {
+          setHasMoreOlder(false);
+        }
       }
     } finally {
       loadingOlderRef.current = false;
-      setLoadingOlder(false);
+      if (mountedRef.current) {
+        setLoadingOlder(false);
+      }
     }
   }, [conversationId, serverUrl, token, user?.id]);
 
+  // Initial load: instant latest page from local DB + restore draft, then delta sync head from server.
   useEffect(() => {
-    void loadInitial();
-  }, [loadInitial]);
+    if (!conversationId) return;
+    let cancelled = false;
+    loadingOlderRef.current = false;
+    isScrolledUpRef.current = false;
+    hasMoreLocalRef.current = false;
+    hasMoreRemoteRef.current = Boolean(serverUrl && token);
+
+    void (async () => {
+      const localPage = await relayDb.getMessagesPage(conversationId, { limit: PAGE_SIZE });
+      if (cancelled) return;
+      hasMoreLocalRef.current = localPage.hasMore;
+      setMessages(localPage.messages);
+      setHasMoreOlder(localPage.hasMore || Boolean(serverUrl && token));
+      setLoadingInitial(false);
+      setLoadingOlder(false);
+      setUnseenNewCount(0);
+
+      if (seededDraftConvRef.current !== conversationId) {
+        seededDraftConvRef.current = conversationId;
+        const convRows = await relayDb.listConversations().catch(() => []);
+        const convRow = convRows.find((c) => c.id === conversationId) ?? null;
+        if (!cancelled && convRow?.draft) {
+          setComposer((prev) => (prev.length > 0 ? prev : convRow.draft));
+        }
+      }
+
+      if (serverUrl && token) {
+        const res = await relayFetch<{ messages: ChatMessage[]; hasMore?: boolean }>(
+          serverUrl,
+          `/api/client/conversations/${encodeURIComponent(conversationId)}/messages?limit=${PAGE_SIZE}`,
+          { token }
+        );
+        if (cancelled) return;
+        if (res.ok && Array.isArray(res.data.messages)) {
+          const mapped = res.data.messages.map((m) => mapRemoteMessage(m, user?.id));
+          await relayDb.upsertMessages(mapped);
+          if (cancelled) return;
+          const remoteHasMore = Boolean(res.data.hasMore);
+          hasMoreRemoteRef.current = remoteHasMore;
+
+          const refreshedLocal = await relayDb.getMessagesPage(conversationId, {
+            limit: PAGE_SIZE,
+          });
+          if (cancelled) return;
+          hasMoreLocalRef.current = refreshedLocal.hasMore;
+          setMessages((prev) => mergeMessagesDesc(prev, refreshedLocal.messages));
+          setHasMoreOlder(refreshedLocal.hasMore || remoteHasMore);
+          markVisibleUnreadRead(mapped);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, markVisibleUnreadRead, serverUrl, token, user?.id]);
 
   // Refresh local-only wallpaper whenever returning from Chat Info or Settings.
   useFocusEffect(
     useCallback(() => {
       if (!conversationId) return;
       void getEffectiveChatWallpaper(conversationId).then((res) => {
-        setWallpaper(res.config);
+        if (mountedRef.current) {
+          setWallpaper(res.config);
+        }
       });
     }, [conversationId])
   );
 
-  // Live WebSocket updates for this conversation
+  // Live WebSocket updates for this conversation (local DB refresh only — zero redundant HTTP fetch!).
   useEffect(() => {
     const unsub = subscribeEvent((type, data) => {
       if (data.conversationId !== conversationId) return;
       if (type === 'chat.message' || type === 'chat.event') {
-        void loadLocalAndRemote();
+        void loadLocalOnly();
       }
     });
     return unsub;
-  }, [conversationId, loadLocalAndRemote, subscribeEvent]);
+  }, [conversationId, loadLocalOnly, subscribeEvent]);
 
-  // Recording timer
-  useEffect(() => {
-    if (!recording) return;
-    const t = setInterval(() => setRecordSec((s) => s + 1), 1000);
-    return () => clearInterval(t);
-  }, [recording]);
+  const scheduleDraftSave = useCallback(
+    (value: string) => {
+      pendingDraftRef.current = value;
+      if (draftSaveTimerRef.current) {
+        clearTimeout(draftSaveTimerRef.current);
+      }
+      draftSaveTimerRef.current = setTimeout(() => {
+        draftSaveTimerRef.current = null;
+        pendingDraftRef.current = null;
+        void relayDb.updateDraft(conversationId, value);
+      }, 250);
+    },
+    [conversationId]
+  );
 
-  // Persist draft in SQLite
+  const flushDraftImmediate = useCallback(
+    (value: string) => {
+      if (draftSaveTimerRef.current) {
+        clearTimeout(draftSaveTimerRef.current);
+        draftSaveTimerRef.current = null;
+      }
+      pendingDraftRef.current = null;
+      void relayDb.updateDraft(conversationId, value);
+    },
+    [conversationId]
+  );
+
+  // Persist draft in SQLite (debounced) + typing indicator
   const handleComposerChange = (value: string) => {
     setComposer(value);
-    void relayDb.updateDraft(conversationId, value);
+    scheduleDraftSave(value);
     if (value.trim().length > 0) {
       sendTyping(conversationId, true);
       if (typingStopRef.current) clearTimeout(typingStopRef.current);
-      typingStopRef.current = setTimeout(() => sendTyping(conversationId, false), 2500);
+      typingStopRef.current = setTimeout(() => {
+        typingStopRef.current = null;
+        sendTyping(conversationId, false);
+      }, 2500);
     } else {
       sendTyping(conversationId, false);
     }
@@ -545,15 +649,15 @@ export default function ChatScreen() {
       await editMessage(editing.id, { body: trimmed });
       setEditing(null);
       setComposer('');
-      void relayDb.updateDraft(conversationId, '');
-      await loadLocalAndRemote();
+      flushDraftImmediate('');
+      await loadLocalOnly();
       return;
     }
 
     const replyId = replyTo?.id ?? null;
     setComposer('');
     setReplyTo(null);
-    void relayDb.updateDraft(conversationId, '');
+    flushDraftImmediate('');
     const res = await sendMessage({
       conversationId,
       kind: 'text',
@@ -562,11 +666,80 @@ export default function ChatScreen() {
       viewOnce,
     });
     if (viewOnce) setViewOnce(false);
+    await loadLocalOnly();
     if (res.ok) {
-      await loadLocalAndRemote();
       scrollToLatest(true);
     }
   };
+
+  const handleRetryMessage = useCallback(
+    async (target: ChatMessage) => {
+      await retryMessage(target);
+      await loadLocalOnly();
+    },
+    [loadLocalOnly, retryMessage]
+  );
+
+  const handleDownloadMedia = useCallback(
+    async (target: ChatMessage) => {
+      if (downloadingIds.has(target.id)) return;
+      setDownloadingIds((prev) => {
+        const next = new Set(prev);
+        next.add(target.id);
+        return next;
+      });
+      try {
+        await downloadMessageMedia(target.id);
+        await loadLocalOnly();
+      } catch (err) {
+        pushBanner({
+          title: 'Download failed',
+          body: err instanceof Error ? err.message : 'Unable to download attachment right now.',
+        });
+      } finally {
+        if (mountedRef.current) {
+          setDownloadingIds((prev) => {
+            const next = new Set(prev);
+            next.delete(target.id);
+            return next;
+          });
+        }
+      }
+    },
+    [downloadMessageMedia, downloadingIds, loadLocalOnly, pushBanner]
+  );
+
+  const handleShareMediaItem = useCallback(
+    async (item: { uri?: string; mimeType?: string; fileName?: string; caption?: string }) => {
+      if (!item.uri) {
+        pushBanner({
+          title: 'File unavailable',
+          body: 'Download this attachment to your device before sharing it.',
+        });
+        return;
+      }
+      const res = await shareLocalFile(item.uri, item.mimeType, item.fileName || item.caption);
+      if (!res.ok) {
+        pushBanner({ title: 'Unable to share', body: res.error });
+      }
+    },
+    [pushBanner]
+  );
+
+  const handleSaveToGallery = useCallback(
+    async (item: MediaPreviewItem) => {
+      const res = await exportToDeviceGallery(item.uri, item.kind);
+      if (res.ok) {
+        pushBanner({
+          title: 'Saved to gallery',
+          body: res.album ? `Exported to "${res.album}".` : 'Exported to your device gallery.',
+        });
+      } else {
+        pushBanner({ title: 'Could not save', body: res.error });
+      }
+    },
+    [pushBanner]
+  );
 
   const handlePickImage = async (useCamera: boolean) => {
     setAttachOpen(false);
@@ -575,7 +748,13 @@ export default function ChatScreen() {
         ? ImagePicker.requestCameraPermissionsAsync()
         : ImagePicker.requestMediaLibraryPermissionsAsync()
     );
-    if (!perm.granted) return;
+    if (!perm.granted) {
+      pushBanner({
+        title: useCamera ? 'Camera permission needed' : 'Photos permission needed',
+        body: 'Grant permission in device settings to share photos and videos.',
+      });
+      return;
+    }
     const result = await withAppLockSuppressed(() =>
       useCamera
         ? ImagePicker.launchCameraAsync({
@@ -590,26 +769,54 @@ export default function ChatScreen() {
     if (result.canceled || !result.assets[0]) return;
     const asset = result.assets[0];
     const isVideo = asset.type === 'video';
+    const mediaKind = isVideo ? 'video' : 'image';
+
+    let persisted;
+    try {
+      persisted = await persistLocalMedia(asset.uri, mediaKind, {
+        direction: 'outgoing',
+        fileName: asset.fileName || `media-${Date.now()}.${isVideo ? 'mp4' : 'jpg'}`,
+        mimeType: asset.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg'),
+        expectedSize: asset.fileSize && asset.fileSize > 0 ? asset.fileSize : undefined,
+      });
+    } catch (err) {
+      pushBanner({
+        title: 'Could not save media',
+        body:
+          err instanceof Error
+            ? err.message
+            : 'Unable to copy media into persistent Relay storage.',
+      });
+      return;
+    }
+
     const meta: AttachmentMeta = {
-      uri: asset.uri,
-      fileName: asset.fileName || `media-${Date.now()}.${isVideo ? 'mp4' : 'jpg'}`,
-      mimeType: asset.mimeType || (isVideo ? 'video/mp4' : 'image/jpeg'),
-      sizeBytes: asset.fileSize || 0,
+      uri: persisted.uri,
+      localUri: persisted.uri,
+      fileName: persisted.originalName,
+      mimeType: persisted.mimeType,
+      sizeBytes: persisted.sizeBytes,
+      sha256: persisted.sha256,
       width: asset.width,
       height: asset.height,
       durationMs: asset.duration ?? undefined,
       downloadState: 'local',
+      uploadState: 'local',
+      encryptionMode: 'transport_only',
     };
+    const captionText = composer.trim();
+    setComposer('');
+    flushDraftImmediate('');
+    const currentViewOnce = viewOnce;
+    setViewOnce(false);
     await sendMessage({
       conversationId,
-      kind: isVideo ? 'video' : 'image',
-      body: composer.trim(),
+      kind: mediaKind,
+      body: captionText,
       attachmentJson: JSON.stringify(meta),
-      viewOnce,
+      viewOnce: currentViewOnce,
     });
-    setComposer('');
-    setViewOnce(false);
-    await loadLocalAndRemote();
+    await loadLocalOnly();
   };
 
   const handlePickDocument = async () => {
@@ -619,20 +826,44 @@ export default function ChatScreen() {
     );
     if (res.canceled || !res.assets[0]) return;
     const doc = res.assets[0];
+
+    let persisted;
+    try {
+      persisted = await persistLocalMedia(doc.uri, 'document', {
+        direction: 'outgoing',
+        fileName: doc.name,
+        mimeType: doc.mimeType || 'application/octet-stream',
+        expectedSize: doc.size && doc.size > 0 ? doc.size : undefined,
+      });
+    } catch (err) {
+      pushBanner({
+        title: 'Could not save document',
+        body:
+          err instanceof Error
+            ? err.message
+            : 'Unable to copy document into persistent Relay storage.',
+      });
+      return;
+    }
+
     const meta: AttachmentMeta = {
-      uri: doc.uri,
-      fileName: doc.name,
-      mimeType: doc.mimeType || 'application/octet-stream',
-      sizeBytes: doc.size || 0,
+      uri: persisted.uri,
+      localUri: persisted.uri,
+      fileName: persisted.originalName,
+      mimeType: persisted.mimeType,
+      sizeBytes: persisted.sizeBytes,
+      sha256: persisted.sha256,
       downloadState: 'local',
+      uploadState: 'local',
+      encryptionMode: 'transport_only',
     };
     await sendMessage({
       conversationId,
       kind: 'document',
-      body: doc.name,
+      body: persisted.originalName,
       attachmentJson: JSON.stringify(meta),
     });
-    await loadLocalAndRemote();
+    await loadLocalOnly();
   };
 
   const handleSendContact = async () => {
@@ -652,7 +883,7 @@ export default function ChatScreen() {
       body: sample.name,
       attachmentJson: JSON.stringify(meta),
     });
-    await loadLocalAndRemote();
+    await loadLocalOnly();
   };
 
   const handleSendPoll = async () => {
@@ -675,31 +906,101 @@ export default function ChatScreen() {
       body: data.question,
       pollJson: JSON.stringify(data),
     });
-    await loadLocalAndRemote();
+    await loadLocalOnly();
+  };
+
+  const handleStartVoice = async () => {
+    setRecordSec(0);
+    const res = await startVoiceRecording({
+      onSample: (_level, durationMs) => {
+        if (mountedRef.current) {
+          setRecordSec(Math.floor(durationMs / 1000));
+        }
+      },
+    });
+    if (!res.ok) {
+      pushBanner({ title: 'Microphone unavailable', body: res.error });
+      return;
+    }
+    if (mountedRef.current) {
+      setRecording(true);
+    }
+  };
+
+  const handleCancelVoice = async () => {
+    setRecording(false);
+    setRecordSec(0);
+    await cancelVoiceRecording();
   };
 
   const handleStopVoice = async () => {
-    const durationMs = Math.max(1000, recordSec * 1000);
     setRecording(false);
     setRecordSec(0);
-    const waveform = Array.from({ length: 18 }, (_, i) =>
-      Math.max(20, Math.round(30 + Math.abs(Math.sin(i * 0.9 + durationMs)) * 70))
-    );
+    let recorded;
+    try {
+      recorded = await stopVoiceRecording();
+    } catch (err) {
+      pushBanner({
+        title: 'Voice note failed',
+        body: err instanceof Error ? err.message : 'Could not save voice recording.',
+      });
+      return;
+    }
+    if (!recorded) return;
+
     const meta: AttachmentMeta = {
-      fileName: `voice-${Date.now()}.m4a`,
-      mimeType: 'audio/m4a',
-      sizeBytes: Math.round(durationMs * 4),
-      durationMs,
-      waveform,
+      uri: recorded.uri,
+      localUri: recorded.uri,
+      fileName: recorded.fileName,
+      mimeType: recorded.mimeType,
+      sizeBytes: recorded.sizeBytes,
+      durationMs: recorded.durationMs,
+      sha256: recorded.sha256,
+      waveform: recorded.waveform,
       downloadState: 'local',
+      uploadState: 'local',
+      encryptionMode: 'transport_only',
     };
     await sendMessage({
       conversationId,
       kind: 'voice',
-      body: `Voice note (${formatDuration(durationMs / 1000)})`,
+      body: `Voice note (${formatDuration(recorded.durationMs / 1000)})`,
       attachmentJson: JSON.stringify(meta),
     });
-    await loadLocalAndRemote();
+    await loadLocalOnly();
+  };
+
+  const handleToggleVoicePlay = async (item: ChatMessage, attachment: AttachmentMeta) => {
+    const uri = attachment.localUri || attachment.uri;
+    if (!uri) {
+      if (attachment.remoteFileId || attachment.fileId) {
+        await handleDownloadMedia(item);
+      } else {
+        pushBanner({
+          title: 'Voice note unavailable',
+          body: 'This recording is no longer available locally.',
+        });
+      }
+      return;
+    }
+    if (voiceState.activeId === item.id && voiceState.isPlaying) {
+      pauseVoiceNote(item.id);
+      return;
+    }
+    const res = await playVoiceNote(item.id, uri, { rate: playbackSpeed });
+    if (!res.ok) {
+      pushBanner({ title: 'Playback failed', body: res.error });
+      return;
+    }
+    if (item.senderId !== user?.id) {
+      void markVoicePlayed(conversationId, item.id);
+    }
+  };
+
+  const handleCyclePlaybackSpeed = () => {
+    const nextRate: PlaybackRate = playbackSpeed === 1 ? 1.5 : playbackSpeed === 1.5 ? 2 : 1;
+    setPlaybackSpeed(nextRate);
+    setVoicePlaybackRate(nextRate);
   };
 
   const pinnedMessage = useMemo(
@@ -718,7 +1019,7 @@ export default function ChatScreen() {
     for (const m of conversation?.members ?? []) map.set(m.userId, m.user.name);
     if (user?.id) map.set(user.id, 'You');
     return map;
-  }, [conversation?.members, user?.id, users]);
+  }, [conversation, user, users]);
 
   // All swipeable media items (images & videos) in chronological order (oldest -> newest).
   const mediaPreviewItems = useMemo<MediaPreviewItem[]>(() => {
@@ -730,11 +1031,12 @@ export default function ChatScreen() {
       if (!msg.attachmentJson) continue;
       try {
         const meta = JSON.parse(msg.attachmentJson) as AttachmentMeta;
-        if (!meta?.uri) continue;
+        const resolvedUri = meta?.localUri || meta?.uri;
+        if (!resolvedUri) continue;
         items.push({
           id: msg.id,
           kind: msg.kind,
-          uri: meta.uri,
+          uri: resolvedUri,
           fileName: meta.fileName,
           caption: msg.body || undefined,
           senderName: memberNameMap.get(msg.senderId) || 'Relay user',
@@ -751,7 +1053,7 @@ export default function ChatScreen() {
     setSelectionMode(false);
     setSelectedIds(new Set());
     setBulkDeleteOpen(false);
-  }, []);
+  }, [setBulkDeleteOpen]);
 
   const toggleSelectMessage = useCallback((messageId: string) => {
     hapticSelection();
@@ -817,7 +1119,7 @@ export default function ChatScreen() {
     await Promise.all(ids.map((mid) => deleteMessageForEveryone(mid)));
     setBulkDeleting(false);
     exitSelectionMode();
-    await loadLocalAndRemote();
+    await loadLocalOnly();
   };
 
   const handleBackspaceComposer = () => {
@@ -826,7 +1128,7 @@ export default function ChatScreen() {
       const chars = Array.from(prev);
       chars.pop();
       const next = chars.join('');
-      void relayDb.updateDraft(conversationId, next);
+      scheduleDraftSave(next);
       return next;
     });
   };
@@ -874,18 +1176,31 @@ export default function ChatScreen() {
     const bubbleBorder = isMine ? palette.bubbleOutBorder : palette.bubbleInBorder;
     const bubbleText = isMine ? palette.bubbleOutText : palette.bubbleInText;
 
+    const localMediaUri = attachment?.localUri || attachment?.uri || '';
+    const remoteFileId = attachment?.remoteFileId || attachment?.fileId || '';
+    const isDownloading = downloadingIds.has(item.id) || attachment?.downloadState === 'downloading';
+    const isUploading =
+      attachment?.uploadState === 'staging' || attachment?.uploadState === 'uploading';
+    const isUploadFailed = attachment?.uploadState === 'failed';
+    const isExpired = attachment?.downloadState === 'expired';
+    const needsDownload = Boolean(!localMediaUri && remoteFileId);
+    const transferPct =
+      typeof attachment?.progress === 'number'
+        ? Math.max(0, Math.min(100, Math.round(attachment.progress <= 1 ? attachment.progress * 100 : attachment.progress)))
+        : null;
+
     const isEdgelessImage =
       !item.deletedForEveryoneAt &&
       !(item.viewOnce && item.viewedAt) &&
       !item.viewOnce &&
       item.kind === 'image' &&
-      Boolean(attachment?.uri);
+      Boolean(localMediaUri);
     const isEdgelessVideo =
       !item.deletedForEveryoneAt &&
       !(item.viewOnce && item.viewedAt) &&
       !item.viewOnce &&
       item.kind === 'video' &&
-      Boolean(attachment?.uri);
+      Boolean(localMediaUri);
     const isEdgelessMedia = isEdgelessImage || isEdgelessVideo;
     const hasCaption = Boolean(item.body && item.body.trim().length > 0);
     const computedMediaHeight = (() => {
@@ -902,20 +1217,19 @@ export default function ChatScreen() {
         toggleSelectMessage(item.id);
         return;
       }
-      if (item.status === 'failed') {
-        void sendMessage({
-          conversationId,
-          kind: item.kind,
-          body: item.body,
-          existingId: item.id,
-        }).then(() => loadLocalAndRemote());
+      if (item.status === 'failed' || isUploadFailed) {
+        void handleRetryMessage(item);
+        return;
+      }
+      if (needsDownload && !isExpired && !isDownloading) {
+        void handleDownloadMedia(item);
         return;
       }
       if (item.viewOnce && !item.viewedAt) {
-        void relayDb.markMessageViewed(item.id).then(() => loadLocalAndRemote());
+        void relayDb.markMessageViewed(item.id).then(() => loadLocalOnly());
         return;
       }
-      if (isEdgelessMedia && attachment?.uri) {
+      if (isEdgelessMedia && localMediaUri) {
         setViewerItemId(item.id);
       }
     };
@@ -1053,7 +1367,7 @@ export default function ChatScreen() {
                           onPress={() =>
                             selectionMode
                               ? toggleSelectMessage(item.id)
-                              : void votePoll(item.id, opt.id).then(() => loadLocalAndRemote())
+                              : void votePoll(item.id, opt.id).then(() => loadLocalOnly())
                           }
                           style={[
                             styles.pollOpt,
@@ -1079,60 +1393,117 @@ export default function ChatScreen() {
                     })}
                   </View>
                 ) : item.kind === 'voice' && attachment ? (
-                  <View style={styles.voiceBox}>
-                    <Pressable
-                      onPress={() =>
-                        selectionMode
-                          ? toggleSelectMessage(item.id)
-                          : setPlayingVoiceId((prevId) => (prevId === item.id ? null : item.id))
-                      }
-                      style={[styles.voicePlay, { backgroundColor: Brand.lime }]}>
-                      {playingVoiceId === item.id ? (
-                        <Pause size={15} color={Brand.limeInk} />
+                  (() => {
+                    const isThisVoiceActive = voiceState.activeId === item.id;
+                    const isThisVoicePlaying = isThisVoiceActive && voiceState.isPlaying;
+                    const bars = attachment.waveform ?? [
+                      0.35, 0.65, 0.45, 0.9, 0.5, 0.75, 0.4, 0.6, 0.8, 0.35, 0.55, 0.7,
+                    ];
+                    const playedFraction =
+                      isThisVoiceActive && voiceState.durationMs > 0
+                        ? Math.max(0, Math.min(1, voiceState.positionMs / voiceState.durationMs))
+                        : 0;
+                    const activeBarCutoff = Math.round(playedFraction * bars.length);
+                    return (
+                      <View style={styles.voiceBox}>
+                        <Pressable
+                          onPress={() =>
+                            selectionMode
+                              ? toggleSelectMessage(item.id)
+                              : void handleToggleVoicePlay(item, attachment)
+                          }
+                          style={[styles.voicePlay, { backgroundColor: Brand.lime }]}>
+                          {isDownloading ? (
+                            <ActivityIndicator size="small" color={Brand.limeInk} />
+                          ) : needsDownload ? (
+                            <Download size={15} color={Brand.limeInk} />
+                          ) : isThisVoicePlaying ? (
+                            <Pause size={15} color={Brand.limeInk} />
+                          ) : (
+                            <Play size={15} color={Brand.limeInk} />
+                          )}
+                        </Pressable>
+                        <View style={styles.waveform}>
+                          {bars.map((rawVal, idx) => {
+                            const normalized = rawVal > 1 ? rawVal / 100 : rawVal;
+                            return (
+                              <View
+                                key={idx}
+                                style={[
+                                  styles.waveBar,
+                                  {
+                                    height: Math.max(5, Math.min(24, normalized * 24)),
+                                    backgroundColor:
+                                      isThisVoiceActive && idx < activeBarCutoff
+                                        ? Brand.lime
+                                        : isDark
+                                          ? 'rgba(255,255,255,0.34)'
+                                          : 'rgba(14,15,19,0.28)',
+                                  },
+                                ]}
+                              />
+                            );
+                          })}
+                        </View>
+                        <Pressable
+                          onPress={handleCyclePlaybackSpeed}
+                          style={[styles.speedBadge, { backgroundColor: palette.backgroundElement }]}>
+                          <Text style={[styles.speedText, { color: palette.text }]}>
+                            {isThisVoiceActive ? `${voiceState.rate}×` : `${playbackSpeed}×`}
+                          </Text>
+                        </Pressable>
+                      </View>
+                    );
+                  })()
+                ) : (item.kind === 'image' || item.kind === 'video') && needsDownload && attachment ? (
+                  <View style={styles.docBox}>
+                    <View style={[styles.docIcon, { backgroundColor: palette.accentSoft }]}>
+                      {isDownloading ? (
+                        <ActivityIndicator size="small" color={palette.accentText} />
                       ) : (
-                        <Play size={15} color={Brand.limeInk} />
-                      )}
-                    </Pressable>
-                    <View style={styles.waveform}>
-                      {(attachment.waveform ?? [35, 65, 45, 90, 50, 75, 40, 60, 80, 35, 55, 70]).map(
-                        (h, idx) => (
-                          <View
-                            key={idx}
-                            style={[
-                              styles.waveBar,
-                              {
-                                height: Math.max(6, (h / 100) * 24),
-                                backgroundColor:
-                                  playingVoiceId === item.id && idx < 6
-                                    ? Brand.lime
-                                    : isDark
-                                      ? 'rgba(255,255,255,0.34)'
-                                      : 'rgba(14,15,19,0.28)',
-                              },
-                            ]}
-                          />
-                        )
+                        <Download size={18} color={palette.accentText} />
                       )}
                     </View>
-                    <Pressable
-                      onPress={() =>
-                        setPlaybackSpeed((s) => (s === 1 ? 1.5 : s === 1.5 ? 2 : 1))
-                      }
-                      style={[styles.speedBadge, { backgroundColor: palette.backgroundElement }]}>
-                      <Text style={[styles.speedText, { color: palette.text }]}>
-                        {playbackSpeed}×
+                    <View style={{ flex: 1 }}>
+                      <Text numberOfLines={1} style={[styles.docTitle, { color: bubbleText }]}>
+                        {attachment.fileName || (item.kind === 'video' ? 'Video' : 'Photo')}
                       </Text>
-                    </Pressable>
+                      <Text style={[styles.metaLabel, { color: palette.textMuted }]}>
+                        {isExpired
+                          ? 'Expired on server'
+                          : isDownloading
+                            ? transferPct !== null
+                              ? `Downloading ${transferPct}%…`
+                              : 'Downloading…'
+                            : `${formatBytes(attachment.sizeBytes)} · Tap to download`}
+                      </Text>
+                    </View>
                   </View>
-                ) : isEdgelessImage && attachment?.uri ? (
+                ) : isEdgelessImage && localMediaUri ? (
                   <View style={{ width: '100%' }}>
                     <View style={{ width: '100%', height: computedMediaHeight, position: 'relative' }}>
                       <Image
-                        source={{ uri: attachment.uri }}
+                        source={{ uri: localMediaUri }}
+                        recyclingKey={localMediaUri}
+                        cachePolicy="memory-disk"
                         style={StyleSheet.absoluteFill}
                         contentFit="cover"
                         transition={120}
                       />
+                      {isUploading || isUploadFailed ? (
+                        <View style={styles.transferBadge}>
+                          {isUploading ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : null}
+                          <Text style={styles.transferBadgeText}>
+                            {isUploadFailed
+                              ? 'Upload failed · Tap to retry'
+                              : transferPct !== null
+                                ? `Uploading ${transferPct}%`
+                                : 'Uploading…'}
+                          </Text>
+                        </View>
+                      ) : null}
                       {!hasCaption ? (
                         <LinearGradient
                           colors={['transparent', 'rgba(0,0,0,0.68)']}
@@ -1196,6 +1567,20 @@ export default function ChatScreen() {
                             : 'Video'}
                         </Text>
                       </View>
+                      {isUploading || isUploadFailed ? (
+                        <View style={styles.transferBadge}>
+                          {isUploading ? (
+                            <ActivityIndicator size="small" color="#FFFFFF" />
+                          ) : null}
+                          <Text style={styles.transferBadgeText}>
+                            {isUploadFailed
+                              ? 'Upload failed · Tap to retry'
+                              : transferPct !== null
+                                ? `Uploading ${transferPct}%`
+                                : 'Uploading…'}
+                          </Text>
+                        </View>
+                      ) : null}
                       {!hasCaption ? (
                         <LinearGradient
                           colors={['transparent', 'rgba(0,0,0,0.72)']}
@@ -1238,14 +1623,33 @@ export default function ChatScreen() {
                   <View style={{ gap: 6 }}>
                     <View style={styles.docBox}>
                       <View style={[styles.docIcon, { backgroundColor: palette.accentSoft }]}>
-                        <FileAudio size={18} color={palette.accentText} />
+                        {isDownloading ? (
+                          <ActivityIndicator size="small" color={palette.accentText} />
+                        ) : needsDownload ? (
+                          <Download size={18} color={palette.accentText} />
+                        ) : (
+                          <FileAudio size={18} color={palette.accentText} />
+                        )}
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text numberOfLines={1} style={[styles.docTitle, { color: bubbleText }]}>
                           {attachment.fileName}
                         </Text>
                         <Text style={[styles.metaLabel, { color: palette.textMuted }]}>
-                          {formatBytes(attachment.sizeBytes)} · Audio
+                          {formatBytes(attachment.sizeBytes)} ·{' '}
+                          {isExpired
+                            ? 'Expired'
+                            : isUploadFailed
+                              ? 'Upload failed · Tap to retry'
+                              : isUploading
+                                ? transferPct !== null
+                                  ? `Uploading ${transferPct}%`
+                                  : 'Uploading…'
+                                : isDownloading
+                                  ? 'Downloading…'
+                                  : needsDownload
+                                    ? 'Tap to download'
+                                    : 'Audio'}
                         </Text>
                       </View>
                     </View>
@@ -1257,14 +1661,33 @@ export default function ChatScreen() {
                   <View style={{ gap: 6 }}>
                     <View style={styles.docBox}>
                       <View style={[styles.docIcon, { backgroundColor: palette.accentSoft }]}>
-                        <FileText size={18} color={palette.accentText} />
+                        {isDownloading ? (
+                          <ActivityIndicator size="small" color={palette.accentText} />
+                        ) : needsDownload ? (
+                          <Download size={18} color={palette.accentText} />
+                        ) : (
+                          <FileText size={18} color={palette.accentText} />
+                        )}
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text numberOfLines={1} style={[styles.docTitle, { color: bubbleText }]}>
                           {attachment.fileName}
                         </Text>
                         <Text style={[styles.metaLabel, { color: palette.textMuted }]}>
-                          {formatBytes(attachment.sizeBytes)} · Saved on device
+                          {formatBytes(attachment.sizeBytes)} ·{' '}
+                          {isExpired
+                            ? 'Expired'
+                            : isUploadFailed
+                              ? 'Upload failed · Tap to retry'
+                              : isUploading
+                                ? transferPct !== null
+                                  ? `Uploading ${transferPct}%`
+                                  : 'Uploading…'
+                                : isDownloading
+                                  ? 'Downloading…'
+                                  : needsDownload
+                                    ? 'Tap to download'
+                                    : 'Saved on device'}
                         </Text>
                       </View>
                     </View>
@@ -1274,7 +1697,7 @@ export default function ChatScreen() {
                   </View>
                 ) : item.kind === 'contact' && attachment ? (
                   <View style={styles.docBox}>
-                    <RelayAvatar name={attachment.contactName} size={36} />
+                    <RelayAvatar name={attachment.contactName} serverUrl={serverUrl} size={36} />
                     <View style={{ flex: 1 }}>
                       <Text style={[styles.docTitle, { color: bubbleText }]}>
                         {attachment.contactName || item.body}
@@ -1356,7 +1779,7 @@ export default function ChatScreen() {
                       onPress={() =>
                         selectionMode
                           ? toggleSelectMessage(item.id)
-                          : void toggleReaction(item.id, emoji).then(() => loadLocalAndRemote())
+                          : void toggleReaction(item.id, emoji).then(() => loadLocalOnly())
                       }
                       style={[
                         styles.rxnChip,
@@ -1409,6 +1832,8 @@ export default function ChatScreen() {
             {wallpaper.preset === 'custom' && wallpaper.imageUri ? (
               <Image
                 source={{ uri: wallpaper.imageUri }}
+                recyclingKey={wallpaper.imageUri}
+                cachePolicy="memory-disk"
                 style={StyleSheet.absoluteFill}
                 contentFit="cover"
                 blurRadius={wallpaper.blurAmount ?? 0}
@@ -1491,6 +1916,7 @@ export default function ChatScreen() {
             <RelayAvatar
               name={title}
               image={conversation?.avatar || peer?.image}
+              serverUrl={serverUrl}
               seed={conversationId}
               kind={conversation?.kind ?? 'direct'}
               size={38}
@@ -1525,8 +1951,16 @@ export default function ChatScreen() {
             <View style={styles.callBtns}>
               <Pressable
                 onPress={() => {
-                  const call = startCall(peer, 'voice', conversationId);
-                  router.push({ pathname: '/call/[id]', params: { id: call.callId } });
+                  const callId = generateClientId('call');
+                  router.push({ pathname: '/call/[id]', params: { id: callId } });
+                  void startWebRtcCall({
+                    callId,
+                    peerUserId: peer.id,
+                    peerName: peer.name || title,
+                    peerImage: peer.image,
+                    conversationId,
+                    kind: 'voice',
+                  });
                 }}
                 hitSlop={6}
                 style={styles.headerIconBtn}>
@@ -1534,8 +1968,16 @@ export default function ChatScreen() {
               </Pressable>
               <Pressable
                 onPress={() => {
-                  const call = startCall(peer, 'video', conversationId);
-                  router.push({ pathname: '/call/[id]', params: { id: call.callId } });
+                  const callId = generateClientId('call');
+                  router.push({ pathname: '/call/[id]', params: { id: callId } });
+                  void startWebRtcCall({
+                    callId,
+                    peerUserId: peer.id,
+                    peerName: peer.name || title,
+                    peerImage: peer.image,
+                    conversationId,
+                    kind: 'video',
+                  });
                 }}
                 hitSlop={6}
                 style={styles.headerIconBtn}>
@@ -1606,18 +2048,13 @@ export default function ChatScreen() {
               }}
               onEndReachedThreshold={0.35}
               onScroll={(e) => {
-                const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+                const { contentOffset } = e.nativeEvent;
                 const farFromLatest = contentOffset.y > 220;
                 isScrolledUpRef.current = farFromLatest;
                 setShowScrollBottom((prev) => (prev === farFromLatest ? prev : farFromLatest));
                 if (!farFromLatest && unseenNewCount > 0) {
                   setUnseenNewCount(0);
                   markVisibleUnreadRead(messagesRef.current.slice(0, PAGE_SIZE));
-                }
-                const distanceToOldest =
-                  contentSize.height - (layoutMeasurement.height + contentOffset.y);
-                if (distanceToOldest < 260 && (hasMoreLocalRef.current || hasMoreRemoteRef.current)) {
-                  void loadOlderMessages();
                 }
               }}
               scrollEventThrottle={48}
@@ -1739,7 +2176,7 @@ export default function ChatScreen() {
               onSelectSticker={(st) => {
                 setEmojiOpen(false);
                 void sendMessage({ conversationId, kind: 'sticker', body: st }).then(() =>
-                  loadLocalAndRemote()
+                  loadLocalOnly()
                 );
               }}
               onBackspace={handleBackspaceComposer}
@@ -1770,7 +2207,7 @@ export default function ChatScreen() {
               <Text style={[styles.recText, { color: palette.text, fontFamily: Fonts.mono }]}>
                 Recording {formatDuration(recordSec)}
               </Text>
-              <Pressable onPress={() => { setRecording(false); setRecordSec(0); }}>
+              <Pressable onPress={() => void handleCancelVoice()}>
                 <Text style={{ color: palette.danger, fontSize: 12, fontWeight: '700' }}>Cancel</Text>
               </Pressable>
             </View>
@@ -1802,10 +2239,7 @@ export default function ChatScreen() {
             </Pressable>
           ) : (
             <Pressable
-              onPress={() => {
-                setRecordSec(0);
-                setRecording(true);
-              }}
+              onPress={() => void handleStartVoice()}
               style={[styles.sendCircle, { backgroundColor: Brand.lime }]}>
               <Mic size={18} color={Brand.limeInk} strokeWidth={2.4} />
             </Pressable>
@@ -1826,29 +2260,50 @@ export default function ChatScreen() {
           contentStyle={styles.sheet}>
           <Text style={[styles.sheetTitle, { color: palette.text }]}>Share</Text>
           <View style={styles.attachGrid}>
-            {[
-              { label: 'Gallery', Icon: ImageIcon, onPress: () => void handlePickImage(false) },
-              { label: 'Camera', Icon: Camera, onPress: () => void handlePickImage(true) },
-              { label: 'Document', Icon: FileText, onPress: () => void handlePickDocument() },
-              { label: 'Poll', Icon: BarChart3, onPress: () => { setAttachOpen(false); setPollOpen(true); } },
-              { label: 'Contact', Icon: UserPlus, onPress: () => void handleSendContact() },
-              {
-                label: viewOnce ? 'View-once ON' : 'View-once',
-                Icon: Eye,
-                onPress: () => {
-                  setViewOnce((v) => !v);
-                  setAttachOpen(false);
-                },
-              },
-            ].map(({ label, Icon, onPress }) => (
-              <Pressable
-                key={label}
-                onPress={onPress}
-                style={[styles.attachTile, { backgroundColor: palette.backgroundElement }]}>
-                <Icon size={22} color={palette.accentText} />
-                <Text style={[styles.attachLabel, { color: palette.text }]}>{label}</Text>
-              </Pressable>
-            ))}
+            <Pressable
+              onPress={() => void handlePickImage(false)}
+              style={[styles.attachTile, { backgroundColor: palette.backgroundElement }]}>
+              <ImageIcon size={22} color={palette.accentText} />
+              <Text style={[styles.attachLabel, { color: palette.text }]}>Gallery</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handlePickImage(true)}
+              style={[styles.attachTile, { backgroundColor: palette.backgroundElement }]}>
+              <Camera size={22} color={palette.accentText} />
+              <Text style={[styles.attachLabel, { color: palette.text }]}>Camera</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handlePickDocument()}
+              style={[styles.attachTile, { backgroundColor: palette.backgroundElement }]}>
+              <FileText size={22} color={palette.accentText} />
+              <Text style={[styles.attachLabel, { color: palette.text }]}>Document</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setAttachOpen(false);
+                setPollOpen(true);
+              }}
+              style={[styles.attachTile, { backgroundColor: palette.backgroundElement }]}>
+              <BarChart3 size={22} color={palette.accentText} />
+              <Text style={[styles.attachLabel, { color: palette.text }]}>Poll</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleSendContact()}
+              style={[styles.attachTile, { backgroundColor: palette.backgroundElement }]}>
+              <UserPlus size={22} color={palette.accentText} />
+              <Text style={[styles.attachLabel, { color: palette.text }]}>Contact</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                setViewOnce((v) => !v);
+                setAttachOpen(false);
+              }}
+              style={[styles.attachTile, { backgroundColor: palette.backgroundElement }]}>
+              <Eye size={22} color={palette.accentText} />
+              <Text style={[styles.attachLabel, { color: palette.text }]}>
+                {viewOnce ? 'View-once ON' : 'View-once'}
+              </Text>
+            </Pressable>
           </View>
         </GlassSurface>
       </BlurredOverlay>
@@ -1913,7 +2368,7 @@ export default function ChatScreen() {
                   onPress={() => {
                     const target = selectedMsg;
                     setSelectedMsg(null);
-                    void toggleReaction(target.id, emoji).then(() => loadLocalAndRemote());
+                    void toggleReaction(target.id, emoji).then(() => loadLocalOnly());
                   }}
                   style={[styles.quickRxnBtn, { backgroundColor: palette.backgroundElement }]}>
                   <Text style={{ fontSize: 22 }}>{emoji}</Text>
@@ -1931,108 +2386,127 @@ export default function ChatScreen() {
               </Pressable>
             </ScrollView>
 
-            {[
-              {
-                label: 'Reply',
-                Icon: Reply,
-                show: !selectedMsg.deletedForEveryoneAt,
-                onPress: () => {
-                  setReplyTo(selectedMsg);
+            {!selectedMsg.deletedForEveryoneAt ? (
+              <Pressable
+                onPress={() => {
+                  const target = selectedMsg;
+                  setSelectedMsg(null);
+                  setReplyTo(target);
                   composerInputRef.current?.focus();
-                },
-              },
-              {
-                label: 'Select messages',
-                Icon: CheckSquare,
-                show: true,
-                onPress: () => enterSelectionWith(selectedMsg.id),
-              },
-              {
-                label: 'Copy text',
-                Icon: Copy,
-                show: Boolean(selectedMsg.body) && !selectedMsg.deletedForEveryoneAt,
-                onPress: () => void Clipboard.setStringAsync(selectedMsg.body),
-              },
-              {
-                label: selectedMsg.starred ? 'Unstar message' : 'Star message',
-                Icon: Star,
-                show: !selectedMsg.deletedForEveryoneAt,
-                onPress: () =>
+                }}
+                style={styles.menuRow}>
+                <Reply size={18} color={palette.text} />
+                <Text style={[styles.menuText, { color: palette.text }]}>Reply</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => {
+                const targetId = selectedMsg.id;
+                setSelectedMsg(null);
+                enterSelectionWith(targetId);
+              }}
+              style={styles.menuRow}>
+              <CheckSquare size={18} color={palette.text} />
+              <Text style={[styles.menuText, { color: palette.text }]}>Select messages</Text>
+            </Pressable>
+            {Boolean(selectedMsg.body) && !selectedMsg.deletedForEveryoneAt ? (
+              <Pressable
+                onPress={() => {
+                  const body = selectedMsg.body;
+                  setSelectedMsg(null);
+                  void Clipboard.setStringAsync(body);
+                }}
+                style={styles.menuRow}>
+                <Copy size={18} color={palette.text} />
+                <Text style={[styles.menuText, { color: palette.text }]}>Copy text</Text>
+              </Pressable>
+            ) : null}
+            {!selectedMsg.deletedForEveryoneAt ? (
+              <Pressable
+                onPress={() => {
+                  const target = selectedMsg;
+                  setSelectedMsg(null);
                   void relayDb
-                    .markMessageStarred(selectedMsg.id, !selectedMsg.starred)
-                    .then(() => loadLocalAndRemote()),
-              },
-              {
-                label: selectedMsg.pinned ? 'Unpin message' : 'Pin message',
-                Icon: Pin,
-                show: !selectedMsg.deletedForEveryoneAt,
-                onPress: () =>
-                  void editMessage(selectedMsg.id, { pinned: !selectedMsg.pinned }).then(() =>
-                    loadLocalAndRemote()
-                  ),
-              },
-              {
-                label: 'Edit message',
-                Icon: Pencil,
-                show:
-                  selectedMsg.senderId === user?.id &&
-                  selectedMsg.kind === 'text' &&
-                  !selectedMsg.deletedForEveryoneAt,
-                onPress: () => {
-                  setEditing(selectedMsg);
-                  setComposer(selectedMsg.body);
-                },
-              },
-              {
-                label: 'Retry send',
-                Icon: RotateCcw,
-                show: selectedMsg.status === 'failed',
-                onPress: () =>
-                  void sendMessage({
-                    conversationId,
-                    kind: selectedMsg.kind,
-                    body: selectedMsg.body,
-                    existingId: selectedMsg.id,
-                  }).then(() => loadLocalAndRemote()),
-              },
-              {
-                label: 'Delete for me',
-                Icon: Trash2,
-                show: true,
-                danger: true,
-                onPress: () => {
+                    .markMessageStarred(target.id, !target.starred)
+                    .then(() => loadLocalOnly());
+                }}
+                style={styles.menuRow}>
+                <Star size={18} color={palette.text} />
+                <Text style={[styles.menuText, { color: palette.text }]}>
+                  {selectedMsg.starred ? 'Unstar message' : 'Star message'}
+                </Text>
+              </Pressable>
+            ) : null}
+            {!selectedMsg.deletedForEveryoneAt ? (
+              <Pressable
+                onPress={() => {
+                  const target = selectedMsg;
+                  setSelectedMsg(null);
+                  void editMessage(target.id, { pinned: !target.pinned }).then(() =>
+                    loadLocalOnly()
+                  );
+                }}
+                style={styles.menuRow}>
+                <Pin size={18} color={palette.text} />
+                <Text style={[styles.menuText, { color: palette.text }]}>
+                  {selectedMsg.pinned ? 'Unpin message' : 'Pin message'}
+                </Text>
+              </Pressable>
+            ) : null}
+            {selectedMsg.senderId === user?.id &&
+            selectedMsg.kind === 'text' &&
+            !selectedMsg.deletedForEveryoneAt ? (
+              <Pressable
+                onPress={() => {
+                  const target = selectedMsg;
+                  setSelectedMsg(null);
+                  setEditing(target);
+                  setComposer(target.body);
+                }}
+                style={styles.menuRow}>
+                <Pencil size={18} color={palette.text} />
+                <Text style={[styles.menuText, { color: palette.text }]}>Edit message</Text>
+              </Pressable>
+            ) : null}
+            {selectedMsg.status === 'failed' ? (
+              <Pressable
+                onPress={() => {
+                  const target = selectedMsg;
+                  setSelectedMsg(null);
+                  void handleRetryMessage(target);
+                }}
+                style={styles.menuRow}>
+                <RotateCcw size={18} color={palette.text} />
+                <Text style={[styles.menuText, { color: palette.text }]}>Retry send</Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={() => {
+                const targetId = selectedMsg.id;
+                setSelectedMsg(null);
+                void relayDb.markMessageDeletedForMe(targetId).then(() => {
+                  setMessages((prev) => prev.filter((m) => m.id !== targetId));
+                });
+              }}
+              style={styles.menuRow}>
+              <Trash2 size={18} color={palette.danger} />
+              <Text style={[styles.menuText, { color: palette.danger }]}>Delete for me</Text>
+            </Pressable>
+            {!selectedMsg.deletedForEveryoneAt &&
+            (selectedMsg.senderId === user?.id || conversation?.myRole === 'admin') ? (
+              <Pressable
+                onPress={() => {
                   const targetId = selectedMsg.id;
-                  void relayDb.markMessageDeletedForMe(targetId).then(() => {
-                    setMessages((prev) => prev.filter((m) => m.id !== targetId));
-                  });
-                },
-              },
-              {
-                label: 'Delete for everyone',
-                Icon: Trash2,
-                show:
-                  !selectedMsg.deletedForEveryoneAt &&
-                  (selectedMsg.senderId === user?.id || conversation?.myRole === 'admin'),
-                danger: true,
-                onPress: () =>
-                  void deleteMessageForEveryone(selectedMsg.id).then(() => loadLocalAndRemote()),
-              },
-            ]
-              .filter((a) => a.show)
-              .map(({ label, Icon, onPress, danger }) => (
-                <Pressable
-                  key={label}
-                  onPress={() => {
-                    setSelectedMsg(null);
-                    onPress();
-                  }}
-                  style={styles.menuRow}>
-                  <Icon size={18} color={danger ? palette.danger : palette.text} />
-                  <Text style={[styles.menuText, { color: danger ? palette.danger : palette.text }]}>
-                    {label}
-                  </Text>
-                </Pressable>
-              ))}
+                  setSelectedMsg(null);
+                  void deleteMessageForEveryone(targetId).then(() => loadLocalOnly());
+                }}
+                style={styles.menuRow}>
+                <Trash2 size={18} color={palette.danger} />
+                <Text style={[styles.menuText, { color: palette.danger }]}>
+                  Delete for everyone
+                </Text>
+              </Pressable>
+            ) : null}
           </GlassSurface>
         ) : null}
       </BlurredOverlay>
@@ -2063,7 +2537,7 @@ export default function ChatScreen() {
               onSelectEmoji={(emoji) => {
                 const target = reactionPickerTarget;
                 setReactionPickerTarget(null);
-                void toggleReaction(target.id, emoji).then(() => loadLocalAndRemote());
+                void toggleReaction(target.id, emoji).then(() => loadLocalOnly());
               }}
             />
           </GlassSurface>
@@ -2120,6 +2594,8 @@ export default function ChatScreen() {
         items={mediaPreviewItems}
         initialId={viewerItemId}
         onClose={() => setViewerItemId(null)}
+        onShare={handleShareMediaItem}
+        onSaveToGallery={handleSaveToGallery}
       />
     </KeyboardAvoidingView>
   );
@@ -2326,6 +2802,23 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     fontSize: 10,
     fontWeight: '800',
+  },
+  transferBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: 'rgba(0,0,0,0.68)',
+    borderRadius: 999,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+  },
+  transferBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '700',
   },
   stickerBubble: {
     backgroundColor: 'transparent',

@@ -1,8 +1,9 @@
 import { Image } from 'expo-image';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { ChevronLeft, ChevronRight, Share2, X } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, Share2, X } from 'lucide-react-native';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Modal,
   Platform,
@@ -30,7 +31,39 @@ export type MediaPreviewItem = {
   createdAt?: string;
 };
 
-function VideoSlide({
+type ExpoSharingModule = {
+  isAvailableAsync?: () => Promise<boolean>;
+  shareAsync?: (uri: string, options?: { dialogTitle?: string }) => Promise<void>;
+};
+
+async function shareMediaFallback(item: MediaPreviewItem): Promise<void> {
+  const isLocalNativeFile =
+    Platform.OS !== 'web' &&
+    (item.uri.startsWith('file://') || item.uri.startsWith('content://'));
+
+  if (isLocalNativeFile) {
+    try {
+      // Dynamic require keeps web and restricted environments safe from missing native modules.
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const sharing = require('expo-sharing') as ExpoSharingModule;
+      if (sharing.isAvailableAsync && sharing.shareAsync && (await sharing.isAvailableAsync())) {
+        await sharing.shareAsync(item.uri, {
+          dialogTitle: item.fileName || item.caption || 'Share media',
+        });
+        return;
+      }
+    } catch {
+      // Fall through to React Native Share API.
+    }
+  }
+
+  await Share.share({
+    message: item.caption || item.fileName || item.uri,
+    url: Platform.OS === 'ios' ? item.uri : undefined,
+  }).catch(() => {});
+}
+
+const VideoSlide = memo(function VideoSlide({
   uri,
   active,
   width,
@@ -67,9 +100,9 @@ function VideoSlide({
       />
     </View>
   );
-}
+});
 
-function ImageSlide({
+const ImageSlide = memo(function ImageSlide({
   uri,
   width,
   height,
@@ -82,26 +115,48 @@ function ImageSlide({
 }) {
   const [zoomed, setZoomed] = useState(false);
   const lastTapRef = useRef(0);
+  const tapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const onToggleChromeRef = useRef(onToggleChrome);
 
-  const handleTap = () => {
+  useEffect(() => {
+    onToggleChromeRef.current = onToggleChrome;
+  }, [onToggleChrome]);
+
+  useEffect(() => {
+    return () => {
+      if (tapTimerRef.current) {
+        clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleTap = useCallback(() => {
     const now = Date.now();
+    if (tapTimerRef.current) {
+      clearTimeout(tapTimerRef.current);
+      tapTimerRef.current = null;
+    }
     if (now - lastTapRef.current < 260) {
       setZoomed((z) => !z);
       lastTapRef.current = 0;
       return;
     }
     lastTapRef.current = now;
-    setTimeout(() => {
+    tapTimerRef.current = setTimeout(() => {
+      tapTimerRef.current = null;
       if (lastTapRef.current === now) {
-        onToggleChrome();
+        onToggleChromeRef.current();
       }
     }, 260);
-  };
+  }, []);
 
   return (
     <Pressable onPress={handleTap} style={[styles.slide, { width, height }]}>
       <Image
         source={{ uri }}
+        recyclingKey={uri}
+        cachePolicy="memory-disk"
         style={{
           width: zoomed ? width * 1.65 : width,
           height: zoomed ? height * 1.25 : height,
@@ -111,41 +166,63 @@ function ImageSlide({
       />
     </Pressable>
   );
-}
+});
 
 export function MediaViewerModal({
   visible,
   items,
   initialId,
   onClose,
+  onShare,
+  onSaveToGallery,
 }: {
   visible: boolean;
   items: MediaPreviewItem[];
   initialId: string | null;
   onClose: () => void;
+  onShare?: (item: MediaPreviewItem) => Promise<void> | void;
+  onSaveToGallery?: (item: MediaPreviewItem) => Promise<void> | void;
 }) {
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<MediaPreviewItem> | null>(null);
+  const scrollRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [showChrome, setShowChrome] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [prevVisible, setPrevVisible] = useState(visible);
 
-  const initialIndex = (() => {
+  const initialIndex = useMemo(() => {
     if (!initialId) return 0;
     const found = items.findIndex((item) => item.id === initialId);
     return found >= 0 ? found : 0;
-  })();
+  }, [initialId, items]);
 
-  useEffect(() => {
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
       setCurrentIndex(initialIndex);
       setShowChrome(true);
-      requestAnimationFrame(() => {
-        if (items.length > 0 && initialIndex < items.length) {
-          listRef.current?.scrollToIndex({ index: initialIndex, animated: false });
-        }
-      });
     }
+  }
+
+  useEffect(() => {
+    return () => {
+      if (scrollRetryTimerRef.current) {
+        clearTimeout(scrollRetryTimerRef.current);
+        scrollRetryTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!visible) return;
+    const frame = requestAnimationFrame(() => {
+      if (items.length > 0 && initialIndex < items.length) {
+        listRef.current?.scrollToIndex({ index: initialIndex, animated: false });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, [initialIndex, items.length, visible]);
 
   const handleMomentumEnd = useCallback(
@@ -158,15 +235,76 @@ export function MediaViewerModal({
     [items.length, width]
   );
 
-  const goTo = (nextIdx: number) => {
-    const clamped = Math.max(0, Math.min(Math.max(0, items.length - 1), nextIdx));
-    setCurrentIndex(clamped);
-    listRef.current?.scrollToIndex({ index: clamped, animated: true });
-  };
+  const goTo = useCallback(
+    (nextIdx: number) => {
+      const clamped = Math.max(0, Math.min(Math.max(0, items.length - 1), nextIdx));
+      setCurrentIndex(clamped);
+      listRef.current?.scrollToIndex({ index: clamped, animated: true });
+    },
+    [items.length]
+  );
+
+  const toggleChrome = useCallback(() => {
+    setShowChrome((v) => !v);
+  }, []);
+
+  const keyExtractor = useCallback((item: MediaPreviewItem) => item.id, []);
+
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<MediaPreviewItem> | null | undefined, index: number) => ({
+      length: width,
+      offset: width * index,
+      index,
+    }),
+    [width]
+  );
+
+  const renderSlide = useCallback(
+    ({ item, index }: { item: MediaPreviewItem; index: number }) =>
+      item.kind === 'video' ? (
+        <VideoSlide
+          uri={item.uri}
+          active={visible && index === currentIndex}
+          width={width}
+          height={height}
+        />
+      ) : (
+        <ImageSlide
+          uri={item.uri}
+          width={width}
+          height={height}
+          onToggleChrome={toggleChrome}
+        />
+      ),
+    [currentIndex, height, toggleChrome, visible, width]
+  );
 
   if (!visible || items.length === 0) return null;
 
   const current = items[currentIndex] ?? items[0];
+
+  const handleShare = () => {
+    if (!current) return;
+    void withAppLockSuppressed(async () => {
+      if (onShare) {
+        await onShare(current);
+      } else {
+        await shareMediaFallback(current);
+      }
+    });
+  };
+
+  const handleSave = () => {
+    if (!current || !onSaveToGallery || saving) return;
+    setSaving(true);
+    void withAppLockSuppressed(async () => {
+      try {
+        await onSaveToGallery(current);
+      } finally {
+        setSaving(false);
+      }
+    });
+  };
 
   return (
     <Modal visible={visible} animationType="fade" statusBarTranslucent onRequestClose={onClose}>
@@ -174,18 +312,16 @@ export function MediaViewerModal({
         <FlatList
           ref={listRef}
           data={items}
-          keyExtractor={(item) => item.id}
+          keyExtractor={keyExtractor}
           horizontal
           pagingEnabled
           showsHorizontalScrollIndicator={false}
           initialScrollIndex={initialIndex}
-          getItemLayout={(_data, index) => ({
-            length: width,
-            offset: width * index,
-            index,
-          })}
+          getItemLayout={getItemLayout}
           onScrollToIndexFailed={(info) => {
-            setTimeout(() => {
+            if (scrollRetryTimerRef.current) clearTimeout(scrollRetryTimerRef.current);
+            scrollRetryTimerRef.current = setTimeout(() => {
+              scrollRetryTimerRef.current = null;
               listRef.current?.scrollToOffset({
                 offset: info.index * width,
                 animated: false,
@@ -194,23 +330,9 @@ export function MediaViewerModal({
           }}
           onMomentumScrollEnd={handleMomentumEnd}
           windowSize={3}
-          renderItem={({ item, index }) =>
-            item.kind === 'video' ? (
-              <VideoSlide
-                uri={item.uri}
-                active={visible && index === currentIndex}
-                width={width}
-                height={height}
-              />
-            ) : (
-              <ImageSlide
-                uri={item.uri}
-                width={width}
-                height={height}
-                onToggleChrome={() => setShowChrome((v) => !v)}
-              />
-            )
-          }
+          initialNumToRender={2}
+          maxToRenderPerBatch={2}
+          renderItem={renderSlide}
         />
 
         {showChrome && current ? (
@@ -235,19 +357,28 @@ export function MediaViewerModal({
                 </Text>
               </View>
 
-              <Pressable
-                accessibilityLabel="Share media"
-                onPress={() => {
-                  void withAppLockSuppressed(() =>
-                    Share.share({
-                      message: current.caption || current.fileName || '',
-                      url: current.uri,
-                    }).catch(() => {})
-                  );
-                }}
-                style={styles.circleBtn}>
-                <Share2 size={18} color="#FFFFFF" />
-              </Pressable>
+              <View style={styles.actionRow}>
+                {onSaveToGallery ? (
+                  <Pressable
+                    accessibilityLabel="Save to gallery"
+                    disabled={saving}
+                    onPress={handleSave}
+                    style={[styles.circleBtn, saving ? { opacity: 0.6 } : null]}>
+                    {saving ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Download size={18} color="#FFFFFF" />
+                    )}
+                  </Pressable>
+                ) : null}
+
+                <Pressable
+                  accessibilityLabel="Share media"
+                  onPress={handleShare}
+                  style={styles.circleBtn}>
+                  <Share2 size={18} color="#FFFFFF" />
+                </Pressable>
+              </View>
             </View>
 
             {/* Quick prev/next buttons (especially nice on web & large screens) */}
@@ -307,6 +438,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingBottom: 14,
     backgroundColor: 'rgba(0,0,0,0.52)',
+  },
+  actionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   circleBtn: {
     width: 40,

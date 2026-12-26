@@ -14,18 +14,16 @@ export async function GET(request: Request) {
 
   const url = new URL(request.url);
   const afterSeqRaw = url.searchParams.get("afterSeq") || "0";
-  const hidePreview = url.searchParams.get("hidePreview") === "1";
+  const deviceKey = url.searchParams.get("deviceKey")?.trim() || "";
   const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 40)));
 
   let afterSeq = BigInt(0);
-  try {
-    afterSeq = BigInt(afterSeqRaw);
-  } catch {
-    afterSeq = BigInt(0);
+  if (/^\d+$/.test(afterSeqRaw.trim())) {
+    afterSeq = BigInt(afterSeqRaw.trim());
   }
 
   const now = new Date();
-  const [memberships, blocks] = await Promise.all([
+  const [memberships, blocks, pushDevices, recentCalls] = await Promise.all([
     prisma.conversationMember.findMany({
       where: {
         userId: session.user.id,
@@ -43,7 +41,35 @@ export async function GET(request: Request) {
       },
       select: { blockerId: true, blockedId: true },
     }),
+    prisma.pushDevice.findMany({
+      where: {
+        userId: session.user.id,
+        isActive: true,
+        ...(deviceKey ? { deviceKey } : {}),
+      },
+      select: { hidePreview: true, sessionId: true },
+    }),
+    prisma.callRecord.findMany({
+      where: {
+        calleeId: session.user.id,
+        status: { in: ["ringing", "missed"] },
+        startedAt: { gt: new Date(Date.now() - 24 * 3600 * 1000) },
+      },
+      orderBy: { startedAt: "desc" },
+      take: 20,
+      include: {
+        caller: { select: { id: true, name: true } },
+      },
+    }),
   ]);
+
+  // Enforce server-side PushDevice.hidePreview (defaulting to true — privacy first!).
+  const matchingDevice =
+    pushDevices.find((d) => d.sessionId === session.sessionId) ?? pushDevices[0];
+  const hidePreview =
+    matchingDevice !== undefined
+      ? matchingDevice.hidePreview
+      : url.searchParams.get("hidePreview") !== "0";
 
   const blockedIds = new Set<string>();
   for (const b of blocks) {
@@ -53,25 +79,26 @@ export async function GET(request: Request) {
   const convMap = new Map(
     memberships
       .filter((m) => m.conversation.kind !== "self")
-      .map((m) => [m.conversationId, m.conversation])
+      .map((m) => [m.conversationId, { ...m.conversation, lastReadSeq: m.lastReadSeq }])
   );
   const convIds = [...convMap.keys()];
-  if (convIds.length === 0) {
-    return corsJson(request, { notifications: [], nextCursor: afterSeq.toString() });
-  }
 
-  const events = await prisma.messageEvent.findMany({
-    where: {
-      conversationId: { in: convIds },
-      type: "message.created",
-      seq: { gt: afterSeq },
-      actorId: { not: session.user.id },
-    },
-    orderBy: { seq: "asc" },
-    take: limit,
-  });
+  const events = convIds.length
+    ? await prisma.messageEvent.findMany({
+        where: {
+          conversationId: { in: convIds },
+          type: "message.created",
+          seq: { gt: afterSeq },
+          actorId: { not: session.user.id },
+        },
+        orderBy: { seq: "asc" },
+        take: limit,
+      })
+    : [];
 
-  const actorIds = [...new Set(events.map((e) => e.actorId).filter((id): id is string => Boolean(id)))];
+  const actorIds = [
+    ...new Set(events.map((e) => e.actorId).filter((id): id is string => Boolean(id))),
+  ];
   const actors = actorIds.length
     ? await prisma.user.findMany({
         where: { id: { in: actorIds } },
@@ -80,8 +107,23 @@ export async function GET(request: Request) {
     : [];
   const actorNameMap = new Map(actors.map((a) => [a.id, a.name]));
 
-  const notifications = events
-    .filter((e) => !e.actorId || !blockedIds.has(e.actorId))
+  const messageNotifications = events
+    .filter((e) => {
+      if (e.actorId && blockedIds.has(e.actorId)) return false;
+      const conv = convMap.get(e.conversationId);
+      if (!conv) return false;
+      // Filter out messages already read on this or another device.
+      let msgSeq = e.seq;
+      try {
+        const parsed = JSON.parse(e.payloadJson) as { seq?: string };
+        if (parsed.seq && /^\d+$/.test(parsed.seq)) {
+          msgSeq = BigInt(parsed.seq);
+        }
+      } catch {
+        // Fallback to event seq.
+      }
+      return msgSeq > conv.lastReadSeq;
+    })
     .map((e) => {
       let msg: { kind?: string; body?: string; id?: string } = {};
       try {
@@ -105,7 +147,7 @@ export async function GET(request: Request) {
       return {
         seq: e.seq.toString(),
         notificationId: msg.id || e.messageId || `seq_${e.seq.toString()}`,
-        kind: "message",
+        kind: "message" as const,
         conversationId: e.conversationId,
         messageId: msg.id || e.messageId,
         title,
@@ -115,9 +157,36 @@ export async function GET(request: Request) {
       };
     });
 
+  const callNotifications = recentCalls
+    .filter((c) => !blockedIds.has(c.callerId))
+    .map((c) => {
+      const isRinging =
+        c.status === "ringing" && (!c.ringExpiresAt || c.ringExpiresAt > now);
+      return {
+        seq: "0",
+        notificationId: `call_${c.id}`,
+        kind: "call" as const,
+        callId: c.id,
+        callStatus: isRinging ? "ringing" : "missed",
+        conversationId: c.conversationId,
+        title: hidePreview ? "Relay" : c.caller.name || "Relay",
+        body: isRinging
+          ? hidePreview
+            ? "Incoming call"
+            : `Incoming ${c.kind} call`
+          : hidePreview
+            ? "Missed call"
+            : `Missed ${c.kind} call`,
+        url: `relay://call/${c.id}`,
+        expiresAt: c.ringExpiresAt ? c.ringExpiresAt.toISOString() : null,
+        createdAt: c.startedAt.toISOString(),
+      };
+    });
+
   const last = events[events.length - 1];
   return corsJson(request, {
-    notifications,
+    notifications: [...callNotifications, ...messageNotifications],
     nextCursor: last ? last.seq.toString() : afterSeq.toString(),
+    hidePreview,
   });
 }

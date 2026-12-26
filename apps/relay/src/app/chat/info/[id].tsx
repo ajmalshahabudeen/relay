@@ -15,6 +15,7 @@ import {
   Film,
   Image as ImageIcon,
   Link2,
+  Lock,
   LogOut,
   Palette,
   Play,
@@ -23,7 +24,7 @@ import {
   Timer,
   Trash2,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Share, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -36,6 +37,7 @@ import { Brand, Fonts, Radii } from '@/constants/theme';
 import { relayDb } from '@/db/database';
 import { relayFetch } from '@/lib/api-client';
 import { withAppLockSuppressed } from '@/lib/app-lock';
+import { getActiveCipherMetadata } from '@/lib/cipher';
 import { buildGroupInviteLink, deepLinkToInternalHref, parseRelayDeepLink } from '@/lib/deep-link';
 import {
   formatBytes,
@@ -45,6 +47,7 @@ import {
   getConversationDisplayTitle,
   getConversationPeer,
 } from '@/lib/format';
+import { exportToDeviceGallery, shareLocalFile } from '@/lib/relay-folders';
 import {
   DEFAULT_WALLPAPER,
   describeWallpaper,
@@ -93,6 +96,7 @@ export default function ChatInfoScreen() {
     updateConversation,
     manageGroupMember,
     toggleBlockUser,
+    pushBanner,
   } = useRelay();
   const { palette } = useRelayTheme();
   const insets = useSafeAreaInsets();
@@ -107,27 +111,94 @@ export default function ChatInfoScreen() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [mediaTab, setMediaTab] = useState<MediaTab>('images');
   const [viewerItemId, setViewerItemId] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const cipherMeta = useMemo(() => getActiveCipherMetadata(), []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copiedTimerRef.current) {
+        clearTimeout(copiedTimerRef.current);
+        copiedTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const conv = conversations.find((c) => c.id === conversationId);
 
   const loadMediaHistory = useCallback(async () => {
     if (!conversationId) return;
     const local = await relayDb.getMessages(conversationId, 1000);
-    setMessages(local);
+    if (mountedRef.current) {
+      setMessages(local);
+    }
 
-    if (serverUrl && token) {
-      const res = await relayFetch<{ messages: ChatMessage[] }>(
+    if (!serverUrl || !token) return;
+
+    const MAX_PAGES = 5;
+    const PAGE_SIZE = 100;
+    let beforeSeq: string | null = null;
+    const fetched: ChatMessage[] = [];
+    const seenIds = new Set<string>();
+
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      if (!mountedRef.current) return;
+      const currentBefore: string | null = beforeSeq;
+      const query: string = currentBefore
+        ? `?limit=${PAGE_SIZE}&beforeSeq=${encodeURIComponent(currentBefore)}`
+        : `?limit=${PAGE_SIZE}`;
+      const res = await relayFetch<{ messages: ChatMessage[]; hasMore?: boolean }>(
         serverUrl,
-        `/api/client/conversations/${encodeURIComponent(conversationId)}/messages?limit=100`,
+        `/api/client/conversations/${encodeURIComponent(conversationId)}/messages${query}`,
         { token }
       );
-      if (res.ok && Array.isArray(res.data.messages) && res.data.messages.length > 0) {
-        const mapped = res.data.messages.map((m) => ({
-          ...m,
-          status: 'sent' as const,
-        }));
-        await relayDb.upsertMessages(mapped);
-        setMessages(await relayDb.getMessages(conversationId, 1000));
+      if (!res.ok || !Array.isArray(res.data.messages) || res.data.messages.length === 0) {
+        break;
+      }
+
+      let added = 0;
+      let oldestSeq: bigint | null = null;
+      const pageMessages: ChatMessage[] = res.data.messages;
+      for (const m of pageMessages) {
+        if (!seenIds.has(m.id)) {
+          seenIds.add(m.id);
+          fetched.push({
+            ...m,
+            status: m.status || ('sent' as const),
+          });
+          added += 1;
+        }
+        try {
+          if (m.seq && /^\d+$/.test(m.seq)) {
+            const parsed = BigInt(m.seq);
+            if (parsed > BigInt(0) && (oldestSeq === null || parsed < oldestSeq)) {
+              oldestSeq = parsed;
+            }
+          }
+        } catch {
+          // Ignore malformed seq values.
+        }
+      }
+
+      if (res.data.hasMore === false || pageMessages.length < PAGE_SIZE || added === 0) {
+        break;
+      }
+      if (oldestSeq === null || oldestSeq <= BigInt(1)) {
+        break;
+      }
+      const nextBefore: string = oldestSeq.toString();
+      if (nextBefore === currentBefore) break;
+      beforeSeq = nextBefore;
+    }
+
+    if (fetched.length > 0) {
+      await relayDb.upsertMessages(fetched);
+      const merged = await relayDb.getMessages(conversationId, 1000);
+      if (mountedRef.current) {
+        setMessages(merged);
       }
     }
   }, [conversationId, serverUrl, token]);
@@ -135,10 +206,49 @@ export default function ChatInfoScreen() {
   useEffect(() => {
     void loadMediaHistory();
     void getEffectiveChatWallpaper(conversationId).then((res) => {
+      if (!mountedRef.current) return;
       setWallpaperConfig(res.config);
       setHasChatWallpaper(res.isCustomForChat);
     });
   }, [conversationId, loadMediaHistory]);
+
+  const handleShareMedia = useCallback(
+    async (item: { uri?: string; mimeType?: string; fileName?: string; caption?: string }) => {
+      if (!item.uri) {
+        pushBanner({
+          title: 'File unavailable',
+          body: 'Download this attachment to your device before sharing it.',
+        });
+        return;
+      }
+      const res = await shareLocalFile(item.uri, item.mimeType, item.fileName || item.caption);
+      if (!res.ok) {
+        pushBanner({
+          title: 'Unable to share',
+          body: res.error,
+        });
+      }
+    },
+    [pushBanner]
+  );
+
+  const handleSaveToGallery = useCallback(
+    async (item: MediaPreviewItem) => {
+      const res = await exportToDeviceGallery(item.uri, item.kind);
+      if (res.ok) {
+        pushBanner({
+          title: 'Saved to gallery',
+          body: res.album ? `Exported to "${res.album}".` : 'Exported to your device gallery.',
+        });
+      } else {
+        pushBanner({
+          title: 'Could not save',
+          body: res.error,
+        });
+      }
+    },
+    [pushBanner]
+  );
 
   const memberNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -146,21 +256,22 @@ export default function ChatInfoScreen() {
     for (const m of conv?.members ?? []) map.set(m.userId, m.user.name);
     if (user?.id) map.set(user.id, 'You');
     return map;
-  }, [conv?.members, user?.id, users]);
+  }, [conv, user, users]);
 
   const shared = useMemo(() => {
     const images: (MediaPreviewItem & { sizeBytes?: number })[] = [];
     const videos: (MediaPreviewItem & { durationMs?: number; sizeBytes?: number })[] = [];
-    const files: {
-      id: string;
-      kind: 'document' | 'audio' | 'voice';
-      fileName: string;
-      sizeBytes: number;
-      uri?: string;
-      createdAt: string;
-      senderName: string;
-      durationMs?: number;
-    }[] = [];
+      const files: {
+        id: string;
+        kind: 'document' | 'audio' | 'voice';
+        fileName: string;
+        mimeType?: string;
+        sizeBytes: number;
+        uri?: string;
+        createdAt: string;
+        senderName: string;
+        durationMs?: number;
+      }[] = [];
     const links: {
       key: string;
       url: string;
@@ -183,36 +294,38 @@ export default function ChatInfoScreen() {
         }
       }
 
-      if (msg.kind === 'image' && meta?.uri) {
+      const resolvedUri = meta?.localUri || meta?.uri;
+      if (msg.kind === 'image' && resolvedUri) {
         images.push({
           id: msg.id,
           kind: 'image',
-          uri: meta.uri,
-          fileName: meta.fileName,
+          uri: resolvedUri,
+          fileName: meta?.fileName,
           caption: msg.body || undefined,
           senderName,
           createdAt: msg.createdAt,
-          sizeBytes: meta.sizeBytes,
+          sizeBytes: meta?.sizeBytes,
         });
-      } else if (msg.kind === 'video' && meta?.uri) {
+      } else if (msg.kind === 'video' && resolvedUri) {
         videos.push({
           id: msg.id,
           kind: 'video',
-          uri: meta.uri,
-          fileName: meta.fileName,
+          uri: resolvedUri,
+          fileName: meta?.fileName,
           caption: msg.body || undefined,
           senderName,
           createdAt: msg.createdAt,
-          durationMs: meta.durationMs,
-          sizeBytes: meta.sizeBytes,
+          durationMs: meta?.durationMs,
+          sizeBytes: meta?.sizeBytes,
         });
       } else if ((msg.kind === 'document' || msg.kind === 'audio' || msg.kind === 'voice') && meta) {
         files.push({
           id: msg.id,
           kind: msg.kind,
           fileName: meta.fileName || msg.body || (msg.kind === 'voice' ? 'Voice note' : 'File'),
+          mimeType: meta.mimeType,
           sizeBytes: meta.sizeBytes || 0,
-          uri: meta.uri,
+          uri: resolvedUri,
           createdAt: msg.createdAt,
           senderName,
           durationMs: meta.durationMs,
@@ -282,6 +395,7 @@ export default function ChatInfoScreen() {
           <RelayAvatar
             name={title}
             image={conv.avatar || peer?.image}
+            serverUrl={serverUrl}
             seed={conv.id}
             kind={conv.kind}
             size={84}
@@ -357,6 +471,8 @@ export default function ChatInfoScreen() {
                     ]}>
                     <Image
                       source={{ uri: item.uri }}
+                      recyclingKey={item.uri}
+                      cachePolicy="memory-disk"
                       style={StyleSheet.absoluteFill}
                       contentFit="cover"
                       transition={120}
@@ -413,11 +529,11 @@ export default function ChatInfoScreen() {
                   <Pressable
                     key={f.id}
                     onPress={() => {
-                      if (f.uri) {
-                        void withAppLockSuppressed(() =>
-                          Share.share({ message: f.fileName, url: f.uri }).catch(() => {})
-                        );
-                      }
+                      void handleShareMedia({
+                        uri: f.uri,
+                        mimeType: f.mimeType,
+                        fileName: f.fileName,
+                      });
                     }}
                     style={[
                       styles.listItem,
@@ -515,6 +631,17 @@ export default function ChatInfoScreen() {
           <ChevronRight size={16} color={palette.textMuted} />
         </Pressable>
 
+        {/* Honest Transport Security Status */}
+        <View style={[styles.card, styles.rowCard, { backgroundColor: palette.card, borderColor: palette.border }]}>
+          <Lock size={18} color={palette.textSecondary} />
+          <View style={{ flex: 1, gap: 2 }}>
+            <Text style={[styles.cardTitle, { color: palette.text }]}>{cipherMeta.label}</Text>
+            <Text style={[styles.heroSub, { color: palette.textSecondary, lineHeight: 18 }]}>
+              {cipherMeta.detail}
+            </Text>
+          </View>
+        </View>
+
         {/* Disappearing Messages Timer */}
         <View style={[styles.card, { backgroundColor: palette.card, borderColor: palette.border }]}>
           <View style={styles.cardHead}>
@@ -557,8 +684,17 @@ export default function ChatInfoScreen() {
               <Pressable
                 onPress={async () => {
                   await Clipboard.setStringAsync(conv.inviteCode || '');
+                  if (!mountedRef.current) return;
                   setCopied(true);
-                  setTimeout(() => setCopied(false), 1500);
+                  if (copiedTimerRef.current) {
+                    clearTimeout(copiedTimerRef.current);
+                  }
+                  copiedTimerRef.current = setTimeout(() => {
+                    copiedTimerRef.current = null;
+                    if (mountedRef.current) {
+                      setCopied(false);
+                    }
+                  }, 1500);
                 }}
                 style={[styles.copyPill, { backgroundColor: palette.accentSoft }]}>
                 {copied ? (
@@ -594,7 +730,13 @@ export default function ChatInfoScreen() {
             <Text style={[styles.cardTitle, { color: palette.text }]}>Members</Text>
             {conv.members.map((m) => (
               <View key={m.userId} style={styles.memberRow}>
-                <RelayAvatar name={m.user.name} image={m.user.image} seed={m.userId} size={38} />
+                <RelayAvatar
+                  name={m.user.name}
+                  image={m.user.image}
+                  serverUrl={serverUrl}
+                  seed={m.userId}
+                  size={38}
+                />
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.memberName, { color: palette.text }]}>
                     {m.user.name}
@@ -685,6 +827,8 @@ export default function ChatInfoScreen() {
         items={combinedViewerItems}
         initialId={viewerItemId}
         onClose={() => setViewerItemId(null)}
+        onShare={handleShareMedia}
+        onSaveToGallery={handleSaveToGallery}
       />
 
       <ChatWallpaperSheet
